@@ -1,0 +1,777 @@
+{
+  "info": {
+    "name": "SOS SAFE API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080"
+    },
+    {
+      "key": "email",
+      "value": "test@example.com"
+    },
+    {
+      "key": "password",
+      "value": "Test123456"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "resetToken",
+      "value": ""
+    },
+    {
+      "key": "recipientEmail",
+      "value": "recipient@example.com"
+    },
+    {
+      "key": "contactId",
+      "value": "1"
+    },
+    {
+      "key": "circleId",
+      "value": "1"
+    },
+    {
+      "key": "sosId",
+      "value": "1"
+    }
+  ],
+  "item": [
+    {
+      "name": "GET /api/health",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/health",
+        "header": [],
+        "auth": {
+          "type": "noauth"
+        }
+      }
+    },
+    {
+      "name": "POST /api/auth/register",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/register",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Test User\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "POST /api/auth/login",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) pm.collectionVariables.set(\"token\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST /api/auth/forgot-password",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/forgot-password",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "POST /api/auth/reset-password",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/reset-password",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"password\": \"NewTest123456\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GET /api/auth/verify",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/auth/verify",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/auth/logout",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/auth/logout",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/users/profile",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/users/profile",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "PUT /api/users/profile",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/users/profile",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Test User\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GET /api/contacts",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/contacts",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/contacts",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/contacts",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Test Contact\",\n  \"phone\": \"TEST-001\",\n  \"email\": \"{{recipientEmail}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PUT /api/contacts/{id}",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/contacts/{{contactId}}",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"fullName\": \"Updated\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PUT /api/contacts/{id}/link",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/contacts/{{contactId}}/link",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{recipientEmail}}\"\n}"
+        }
+      }
+    },
+    {
+      "name": "DELETE /api/contacts/{id}/link",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/contacts/{{contactId}}/link",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "DELETE /api/contacts/{id}",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/contacts/{{contactId}}",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/circles",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/circles",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/circles",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/circles",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Family\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PUT /api/circles/{id}",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/circles/{{circleId}}",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Family Updated\"\n}"
+        }
+      }
+    },
+    {
+      "name": "DELETE /api/circles/{id}",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/circles/{{circleId}}",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/circles/{id}/members",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/circles/{{circleId}}/members",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/circles/{id}/members",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/circles/{{circleId}}/members",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"contactId\": 1,\n  \"priority\": 1\n}"
+        }
+      }
+    },
+    {
+      "name": "PUT /api/circles/{id}/members/{contactId}",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/circles/{{circleId}}/members/{{contactId}}",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"priority\": 2\n}"
+        }
+      }
+    },
+    {
+      "name": "DELETE /api/circles/{id}/members/{contactId}",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/circles/{{circleId}}/members/{{contactId}}",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/sos",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/sos",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/sos/received",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/sos/received",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/sos",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/sos",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"emergencyType\": \"OTHER\",\n  \"triggerType\": \"BUTTON\",\n  \"isTest\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "GET /api/sos/{id}",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/sos/{{sosId}}",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "PUT /api/sos/{id}/status",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/sos/{{sosId}}/status",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"RESOLVED\"\n}"
+        }
+      }
+    },
+    {
+      "name": "PUT /api/sos/{id}/audio",
+      "request": {
+        "method": "PUT",
+        "url": "{{baseUrl}}/api/sos/{{sosId}}/audio",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"audioUrl\": \"https://example.com/test.mp3\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GET /api/sos/{id}/recipients",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/sos/{{sosId}}/recipients",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/sos/{id}/acknowledge",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/sos/{{sosId}}/acknowledge",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/sos/{id}/locations",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/sos/{{sosId}}/locations",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "GET /api/locations",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/locations",
+        "header": [],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "POST /api/locations",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/locations",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"latitude\": 10.77,\n  \"longitude\": 106.7\n}"
+        }
+      }
+    }
+  ]
+}
