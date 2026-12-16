@@ -58,7 +58,9 @@ import com.example.sossafe.ui.theme.SosColors
 // =====================================================================
 
 @Composable
-fun HistoryScreen() {
+fun HistoryScreen(
+    onOpenDetail: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     var filter by remember { mutableIntStateOf(0) } // 0 = tất cả, 1 = đã gửi, 2 = đã nhận
 
@@ -88,7 +90,11 @@ fun HistoryScreen() {
 
         VSpace(16)
         shown.forEach { record ->
-            HistoryCard(record, onRoute = { context.openMap(record.address) })
+            HistoryCard(
+                record = record,
+                onRoute = { context.openMap(record.address) },
+                onDetail = { onOpenDetail(record.id) },
+            )
             VSpace(16)
         }
     }
@@ -112,7 +118,11 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HistoryCard(record: SosRecord, onRoute: () -> Unit) {
+private fun HistoryCard(
+    record: SosRecord,
+    onRoute: () -> Unit,
+    onDetail: () -> Unit,
+) {
     val done = record.received == record.total
     val statusColor = if (done) SosColors.Green else SosColors.Orange
     val statusBg = if (done) SosColors.GreenSoft else SosColors.OrangeSoft
@@ -162,8 +172,7 @@ private fun HistoryCard(record: SosRecord, onRoute: () -> Unit) {
                 textColor = SosColors.Navy,
                 height = 48.dp,
             )
-            // TODO: mở màn hình chi tiết sự kiện SOS (GET /sos/:id)
-            OutlineButton("Xem chi tiết", onClick = {}, modifier = Modifier.weight(1f), height = 48.dp)
+            OutlineButton("Xem chi tiết", onClick = onDetail, modifier = Modifier.weight(1f), height = 48.dp)
         }
     }
 }

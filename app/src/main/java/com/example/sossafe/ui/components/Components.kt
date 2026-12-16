@@ -50,6 +50,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.sossafe.core.safety.EmergencyNumberGuard
+import com.example.sossafe.core.safety.PhoneGuardDecision
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
 
@@ -60,6 +62,21 @@ fun Context.dial(number: String) {
         startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
     } catch (e: Exception) {
         // Thiết bị không có ứng dụng gọi điện (ví dụ máy ảo)
+    }
+}
+
+/**
+ * Gọi điện có bảo vệ [EmergencyNumberGuard]: khi [isTestMode] = true sẽ chặn tuyệt đối
+ * việc quay số khẩn cấp thật (113/114/115) và số người thân thật.
+ */
+fun Context.safeDial(
+    number: String,
+    isTestMode: Boolean,
+    onBlocked: (String) -> Unit = {},
+) {
+    when (val decision = EmergencyNumberGuard.evaluateDialTarget(number, isTestMode)) {
+        is PhoneGuardDecision.Allowed -> dial(decision.normalizedNumber)
+        is PhoneGuardDecision.Blocked -> onBlocked(decision.reason.userMessage)
     }
 }
 

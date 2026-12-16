@@ -30,12 +30,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -45,9 +46,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sossafe.AppState
+import com.example.sossafe.MockData
+import com.example.sossafe.core.contract.LocationPermissionLevel
+import com.example.sossafe.location.LiveLocationUiState
+import com.example.sossafe.location.LocationSettingsHelper
 import com.example.sossafe.ui.components.Avatar
 import com.example.sossafe.ui.components.GradientScreen
-import com.example.sossafe.ui.components.MapPlaceholder
+import com.example.sossafe.ui.components.LocationAccessBanner
+import com.example.sossafe.ui.components.LocationConsentDialog
 import com.example.sossafe.ui.components.OutlineButton
 import com.example.sossafe.ui.components.PrimaryButton
 import com.example.sossafe.ui.components.ScreenTitle
@@ -55,14 +61,18 @@ import com.example.sossafe.ui.components.SectionLabel
 import com.example.sossafe.ui.components.SettingRow
 import com.example.sossafe.ui.components.SettingsGroup
 import com.example.sossafe.ui.components.SosCard
+import com.example.sossafe.ui.components.SosGoogleMap
 import com.example.sossafe.ui.components.SosSwitch
 import com.example.sossafe.ui.components.StatusChip
 import com.example.sossafe.ui.components.VSpace
-import com.example.sossafe.ui.components.dial
+import com.example.sossafe.ui.components.formatRelativeTimeVi
+import com.example.sossafe.ui.components.safeDial
 import com.example.sossafe.ui.components.maskPhone
 import com.example.sossafe.ui.components.sosFieldColors
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 // =====================================================================
 // CỬ CHỈ
@@ -134,27 +144,78 @@ private fun DurationOption(label: String, selected: Boolean, modifier: Modifier,
 // =====================================================================
 
 @Composable
-fun MapScreen(app: AppState) {
-    var share by remember { mutableStateOf(true) }
+fun MapScreen(
+    app: AppState,
+    liveLocation: LiveLocationUiState = LiveLocationUiState(),
+    locationSettingsHelper: LocationSettingsHelper? = null,
+    onRefreshLocation: suspend () -> Unit = {},
+    onToggleSharing: (enable: Boolean, consentJustGranted: Boolean) -> Unit = { _, _ -> },
+    onPreviewAsRelative: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settingsHelper = remember(context, locationSettingsHelper) {
+        locationSettingsHelper ?: LocationSettingsHelper(context)
+    }
+    var showConsentDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onRefreshLocation()
+    }
+
+    val accuracyChipText = when {
+        liveLocation.currentLocation != null -> {
+            val prefix = if (liveLocation.currentLocation.isApproximate) "Gần đúng ±" else "GPS ±"
+            "$prefix${liveLocation.currentLocation.accuracyMeters.roundToInt()} m"
+        }
+        liveLocation.permissionLevel == LocationPermissionLevel.NONE -> "Chưa cấp quyền"
+        !liveLocation.isGpsEnabled -> "GPS đang tắt"
+        else -> "Đang định vị…"
+    }
+
+    val accuracyChipColor = when {
+        liveLocation.currentLocation != null && !liveLocation.currentLocation.isApproximate ->
+            SosColors.Green to SosColors.GreenSoft
+        else -> SosColors.Orange to SosColors.OrangeSoft
+    }
 
     GradientScreen {
         VSpace(24)
         ScreenTitle("AN TOÀN VỊ TRÍ", "Theo dõi trực tiếp")
         VSpace(16)
 
-        // TODO: thay MapPlaceholder bằng Google Maps Compose hoặc OSMDroid + FusedLocationProvider
         Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(28.dp))) {
-            MapPlaceholder(
+            SosGoogleMap(
+                currentLocation = liveLocation.currentLocation,
+                trail = liveLocation.trail,
+                markerTitle = MockData.USER_NAME,
+                markerLabel = MockData.USER_NAME.first().toString(),
+                followUser = true,
+                showTrail = true,
+                isMyLocationLayerEnabled = liveLocation.permissionLevel != LocationPermissionLevel.NONE,
                 modifier = Modifier.fillMaxSize(),
-                showPath = true,
-                markerAt = BiasAlignment(0.56f, -0.56f),
             )
             StatusChip(
-                "GPS ±4 m",
-                SosColors.Green,
-                SosColors.GreenSoft,
-                Modifier.align(Alignment.TopStart).padding(12.dp),
+                text = accuracyChipText,
+                fg = accuracyChipColor.first,
+                bg = accuracyChipColor.second,
+                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
             )
+        }
+
+        VSpace(12)
+        LocationAccessBanner(
+            permissionLevel = liveLocation.permissionLevel,
+            isGpsEnabled = liveLocation.isGpsEnabled,
+            settingsHelper = settingsHelper,
+            onPermissionOrGpsUpdated = {
+                scope.launch { onRefreshLocation() }
+            },
+        )
+
+        if (liveLocation.statusNotice != null) {
+            VSpace(8)
+            Text(liveLocation.statusNotice, color = SosColors.Orange, fontSize = 14.sp)
         }
 
         VSpace(12)
@@ -167,17 +228,34 @@ fun MapScreen(app: AppState) {
                     Icon(Icons.Filled.LocationOn, contentDescription = null, tint = SosColors.Navy)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                    Text("135 Nguyễn Huệ, Quận 1", color = SosColors.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("TP. Hồ Chí Minh · Vừa cập nhật", color = SosColors.Muted, fontSize = 14.sp)
+                    Text(
+                        text = liveLocation.address ?: if (liveLocation.currentLocation != null) {
+                            "Đã lấy tọa độ GPS"
+                        } else {
+                            "Chưa xác định vị trí"
+                        },
+                        color = SosColors.Ink,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Cập nhật: ${formatRelativeTimeVi(liveLocation.lastUpdatedEpochMs)}",
+                        color = SosColors.Muted,
+                        fontSize = 14.sp,
+                    )
                 }
-                StatusChip("AN TOÀN", SosColors.Green, SosColors.GreenSoft)
+                StatusChip(
+                    text = if (liveLocation.isSharingActive) "ĐANG CHIA SẺ" else "AN TOÀN",
+                    fg = if (liveLocation.isSharingActive) SosColors.RedText else SosColors.Green,
+                    bg = if (liveLocation.isSharingActive) SosColors.RedSoft else SosColors.GreenSoft,
+                )
             }
         }
 
         VSpace(16)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             SectionLabel("CHIA SẺ VỊ TRÍ")
-            SectionLabel("MÃ HÓA")
+            SectionLabel(if (liveLocation.consent.granted) "ĐÃ ĐỒNG Ý" else "CHƯA BẬT")
         }
         VSpace(8)
         SosCard(Modifier.fillMaxWidth()) {
@@ -185,26 +263,60 @@ fun MapScreen(app: AppState) {
                 Column(Modifier.weight(1f)) {
                     Text("Chia sẻ với vòng tròn an toàn", color = SosColors.Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        app.contacts.joinToString(", ") { it.name } + " có thể xem",
+                        text = if (liveLocation.isSharingActive) {
+                            "Đang phát vị trí trực tiếp (${app.contacts.joinToString(", ") { it.name }})"
+                        } else {
+                            "Chỉ chia sẻ khi bạn bật hoặc kích hoạt SOS"
+                        },
                         color = SosColors.Muted,
                         fontSize = 14.sp,
                     )
                 }
-                SosSwitch(share) { share = it }
+                SosSwitch(liveLocation.isSharingActive) { wantEnable ->
+                    if (wantEnable) {
+                        showConsentDialog = true
+                    } else {
+                        onToggleSharing(false, false)
+                    }
+                }
             }
         }
 
         VSpace(12)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard("85%", "Pin", Modifier.weight(1f))
-            StatCard("4 m", "Độ chính xác", Modifier.weight(1f))
-            StatCard("Vừa xong", "Cập nhật", Modifier.weight(1f))
+            StatCard(
+                value = liveLocation.batteryPercent?.let { "$it%" } ?: "--",
+                label = "Pin",
+                modifier = Modifier.weight(1f),
+            )
+            StatCard(
+                value = liveLocation.currentLocation?.let { "±${it.accuracyMeters.roundToInt()} m" } ?: "--",
+                label = "Độ chính xác",
+                modifier = Modifier.weight(1f),
+            )
+            StatCard(
+                value = formatRelativeTimeVi(liveLocation.lastUpdatedEpochMs),
+                label = "Cập nhật",
+                modifier = Modifier.weight(1f),
+            )
         }
 
         VSpace(16)
-        // TODO: mở bản đồ theo góc nhìn của người thân
-        PrimaryButton("Xem như người thân", {})
+        PrimaryButton("Xem như người thân", onPreviewAsRelative)
         VSpace(24)
+    }
+
+    if (showConsentDialog) {
+        LocationConsentDialog(
+            onConsent = {
+                showConsentDialog = false
+                onToggleSharing(true, true)
+            },
+            onDecline = {
+                showConsentDialog = false
+            },
+            declineLabel = "Hủy",
+        )
     }
 }
 
@@ -237,6 +349,7 @@ private fun StatCard(value: String, label: String, modifier: Modifier) {
 fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+    var dialWarning by remember { mutableStateOf<String?>(null) }
 
     GradientScreen {
         VSpace(24)
@@ -274,7 +387,9 @@ fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
                             "Gọi",
                             color = SosColors.Navy,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { context.dial(contact.phone) },
+                            modifier = Modifier.clickable {
+                                context.safeDial(contact.phone, app.testMode) { dialWarning = it }
+                            },
                         )
                     }
                 }
@@ -285,9 +400,19 @@ fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
         SectionLabel("SỐ KHẨN CẤP")
         VSpace(8)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            EmergencyNumber("Công an", "113", Modifier.weight(1f)) { context.dial("113") }
-            EmergencyNumber("Cứu thương", "115", Modifier.weight(1f)) { context.dial("115") }
-            EmergencyNumber("Cứu hỏa", "114", Modifier.weight(1f)) { context.dial("114") }
+            EmergencyNumber("Công an", "113", Modifier.weight(1f)) {
+                context.safeDial("113", app.testMode) { dialWarning = it }
+            }
+            EmergencyNumber("Cứu thương", "115", Modifier.weight(1f)) {
+                context.safeDial("115", app.testMode) { dialWarning = it }
+            }
+            EmergencyNumber("Cứu hỏa", "114", Modifier.weight(1f)) {
+                context.safeDial("114", app.testMode) { dialWarning = it }
+            }
+        }
+        if (dialWarning != null) {
+            VSpace(8)
+            Text(dialWarning ?: "", color = SosColors.RedText, fontSize = 14.sp)
         }
 
         VSpace(16)
