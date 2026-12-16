@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sossafe.AppState
+import com.example.sossafe.Contact
 import com.example.sossafe.ui.components.Avatar
 import com.example.sossafe.ui.components.GradientScreen
 import com.example.sossafe.ui.components.MapPlaceholder
@@ -134,7 +135,7 @@ private fun DurationOption(label: String, selected: Boolean, modifier: Modifier,
 // =====================================================================
 
 @Composable
-fun MapScreen(app: AppState) {
+fun MapScreen(contacts: List<Contact>) {
     var share by remember { mutableStateOf(true) }
 
     GradientScreen {
@@ -185,7 +186,7 @@ fun MapScreen(app: AppState) {
                 Column(Modifier.weight(1f)) {
                     Text("Chia sẻ với vòng tròn an toàn", color = SosColors.Ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        app.contacts.joinToString(", ") { it.name } + " có thể xem",
+                        if (contacts.isEmpty()) "Chưa có liên hệ nào" else contacts.joinToString(", ") { it.name } + " có thể xem",
                         color = SosColors.Muted,
                         fontSize = 14.sp,
                     )
@@ -234,7 +235,7 @@ private fun StatCard(value: String, label: String, modifier: Modifier) {
 // =====================================================================
 
 @Composable
-fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
+fun ContactsScreen(contacts: List<Contact>, onAdd: () -> Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
 
@@ -254,13 +255,24 @@ fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
         )
         VSpace(16)
 
-        app.contacts
+        if (contacts.isEmpty()) {
+            SosCard(Modifier.fillMaxWidth()) {
+                Text(
+                    "Chưa có liên hệ khẩn cấp nào. Bấm “+ Thêm liên hệ” để thêm người thân.",
+                    color = SosColors.Muted,
+                    fontSize = 16.sp,
+                )
+            }
+            VSpace(12)
+        }
+
+        contacts
             .filter { it.name.contains(query, ignoreCase = true) }
             .sortedBy { it.priority }
             .forEach { contact ->
                 SosCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(contact.name.first().toString(), app.contacts.indexOf(contact))
+                        Avatar(contact.name.first().toString(), contacts.indexOf(contact))
                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                             Text(
                                 "${contact.name} · Ưu tiên ${contact.priority}",

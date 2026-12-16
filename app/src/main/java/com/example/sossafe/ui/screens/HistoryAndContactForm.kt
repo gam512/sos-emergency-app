@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.sossafe.AppState
 import com.example.sossafe.Contact
 import com.example.sossafe.MockData
 import com.example.sossafe.SosRecord
@@ -173,7 +172,7 @@ private fun HistoryCard(record: SosRecord, onRoute: () -> Unit) {
 // =====================================================================
 
 @Composable
-fun AddContactScreen(app: AppState, onClose: () -> Unit) {
+fun AddContactScreen(onSave: (Contact, Boolean) -> Unit, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -225,14 +224,17 @@ fun AddContactScreen(app: AppState, onClose: () -> Unit) {
                 if (name.isBlank() || phone.isBlank()) {
                     error = "Vui lòng nhập họ tên và số điện thoại"
                 } else {
-                    // TODO: gọi API POST /contacts rồi mới thêm vào danh sách
-                    val priority = if (isDefault) 1 else app.contacts.size + 1
-                    if (isDefault) {
-                        for (i in app.contacts.indices) {
-                            app.contacts[i] = app.contacts[i].copy(priority = app.contacts[i].priority + 1)
-                        }
-                    }
-                    app.contacts.add(Contact(name.trim(), phone.trim(), priority, email.trim(), relation.trim()))
+                    // TODO: gọi thêm API POST /contacts (Repository sẽ lo việc đồng bộ)
+                    onSave(
+                        Contact(
+                            name = name.trim(),
+                            phone = phone.trim(),
+                            priority = 0, // thứ tự ưu tiên thật do Room tính khi lưu
+                            email = email.trim(),
+                            relation = relation.trim(),
+                        ),
+                        isDefault,
+                    )
                     onClose()
                 }
             })

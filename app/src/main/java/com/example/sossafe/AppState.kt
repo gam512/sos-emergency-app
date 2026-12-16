@@ -2,7 +2,6 @@ package com.example.sossafe
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -12,6 +11,7 @@ data class Contact(
     val priority: Int,
     val email: String = "",
     val relation: String = "",
+    val id: Long = 0,
 )
 
 enum class EmergencyType(val label: String, val emoji: String) {
@@ -47,12 +47,6 @@ object MockData {
     // TODO: PIN thật phải được băm và lưu trong Android Keystore, không để hằng số.
     const val DEMO_PIN = "1234"
 
-    val contacts = listOf(
-        Contact("Mẹ", "0901234123", 1),
-        Contact("Bố", "0902345456", 2),
-        Contact("Anh Hai", "0903456789", 3),
-    )
-
     val deliveries = listOf(
         "Mẹ" to DeliveryStatus.RECEIVED,
         "Bố" to DeliveryStatus.SENDING,
@@ -71,5 +65,4 @@ class AppState {
     var testMode by mutableStateOf(true)
     var countdownSeconds by mutableIntStateOf(5)
     var selectedType by mutableStateOf<EmergencyType?>(null)
-    val contacts = mutableStateListOf<Contact>().apply { addAll(MockData.contacts) }
 }

@@ -18,6 +18,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import com.example.sossafe.ui.screens.RegisterScreen
 import com.example.sossafe.ui.screens.SentScreen
 import com.example.sossafe.ui.screens.SettingsScreen
 import com.example.sossafe.ui.theme.SosColors
+import com.example.sossafe.ui.viewmodel.ContactsViewModel
 
 object Routes {
     const val LOGIN = "login"
@@ -83,9 +85,10 @@ private fun NavController.navigateTab(route: String) {
 }
 
 @Composable
-fun SosSafeApp() {
+fun SosSafeApp(contactsViewModel: ContactsViewModel) {
     val nav = rememberNavController()
     val app = remember { AppState() }
+    val contacts by contactsViewModel.contacts.collectAsState()
 
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
@@ -133,6 +136,7 @@ fun SosSafeApp() {
                 composable(Routes.HOME) {
                     HomeScreen(
                         app = app,
+                        contacts = contacts,
                         onSosActivated = {
                             app.selectedType = null
                             nav.navigate(Routes.EMERGENCY_TYPE)
@@ -151,15 +155,18 @@ fun SosSafeApp() {
                         },
                     )
                 }
-                composable(Routes.MAP) { MapScreen(app) }
+                composable(Routes.MAP) { MapScreen(contacts) }
                 composable(Routes.CONTACTS) {
-                    ContactsScreen(app = app, onAdd = { nav.navigate(Routes.ADD_CONTACT) })
+                    ContactsScreen(contacts = contacts, onAdd = { nav.navigate(Routes.ADD_CONTACT) })
                 }
                 composable(Routes.SETTINGS) { SettingsScreen() }
 
                 composable(Routes.HISTORY) { HistoryScreen() }
                 composable(Routes.ADD_CONTACT) {
-                    AddContactScreen(app = app, onClose = { nav.popBackStack() })
+                    AddContactScreen(
+                        onSave = { contact, makeDefault -> contactsViewModel.addContact(contact, makeDefault) },
+                        onClose = { nav.popBackStack() },
+                    )
                 }
 
                 composable(Routes.EMERGENCY_TYPE) {

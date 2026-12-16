@@ -46,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sossafe.AppState
+import com.example.sossafe.Contact
 import com.example.sossafe.MockData
 import com.example.sossafe.ui.components.AddAvatar
 import com.example.sossafe.ui.components.Avatar
@@ -61,6 +62,7 @@ private const val HOLD_MS = 2000
 @Composable
 fun HomeScreen(
     app: AppState,
+    contacts: List<Contact>,
     onSosActivated: () -> Unit,
     onOpenHistory: () -> Unit,
     onSeeAllContacts: () -> Unit,
@@ -125,7 +127,7 @@ fun HomeScreen(
                             append("Liên hệ khẩn cấp")
                         }
                         withStyle(SpanStyle(color = SosColors.Muted, fontSize = 15.sp)) {
-                            append(" · ${app.contacts.size} người")
+                            append(" · ${contacts.size} người")
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -139,7 +141,7 @@ fun HomeScreen(
             }
             VSpace(12)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                app.contacts.take(3).forEachIndexed { index, contact ->
+                contacts.take(3).forEachIndexed { index, contact ->
                     Avatar(contact.name.first().toString(), index)
                 }
                 AddAvatar(onClick = onAddContact)
