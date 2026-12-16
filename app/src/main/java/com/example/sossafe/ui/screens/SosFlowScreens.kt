@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -32,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,25 +53,54 @@ import com.example.sossafe.AppState
 import com.example.sossafe.DeliveryStatus
 import com.example.sossafe.EmergencyType
 import com.example.sossafe.MockData
+import com.example.sossafe.core.contract.LocationPermissionLevel
+import com.example.sossafe.location.LiveLocationUiState
+import com.example.sossafe.location.LocationSettingsHelper
+import com.example.sossafe.sos.SosEventPhase
+import com.example.sossafe.sos.SosSessionUiState
+import com.example.sossafe.sos.chipColors
 import com.example.sossafe.ui.components.Avatar
 import com.example.sossafe.ui.components.GradientScreen
-import com.example.sossafe.ui.components.MapPlaceholder
+import com.example.sossafe.ui.components.LocationAccessBanner
+import com.example.sossafe.ui.components.LocationConsentDialog
 import com.example.sossafe.ui.components.OutlineButton
 import com.example.sossafe.ui.components.PrimaryButton
 import com.example.sossafe.ui.components.ScreenTitle
 import com.example.sossafe.ui.components.SosCard
+import com.example.sossafe.ui.components.SosGoogleMap
 import com.example.sossafe.ui.components.StatusChip
 import com.example.sossafe.ui.components.VSpace
-import com.example.sossafe.ui.components.dial
+import com.example.sossafe.ui.components.safeDial
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------- Bước 1/2: chọn loại khẩn cấp ----------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EmergencyTypeScreen(app: AppState, onContinue: () -> Unit) {
-    GradientScreen(scrollable = false) {
+fun EmergencyTypeScreen(
+    app: AppState,
+    onContinue: () -> Unit,
+    liveLocation: LiveLocationUiState = LiveLocationUiState(),
+    locationSettingsHelper: LocationSettingsHelper? = null,
+    onRefreshLocation: suspend () -> Unit = {},
+    onGrantLocationConsent: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settingsHelper = remember(context, locationSettingsHelper) {
+        locationSettingsHelper ?: LocationSettingsHelper(context)
+    }
+    var showConsentDialog by remember { mutableStateOf(false) }
+    val selectedContacts = app.selectedContacts()
+
+    LaunchedEffect(Unit) {
+        onRefreshLocation()
+    }
+
+    GradientScreen(scrollable = true) {
         VSpace(24)
         ScreenTitle("BƯỚC 1/2", "Chọn loại khẩn cấp", "Giúp người thân hiểu tình huống nhanh hơn")
         VSpace(16)
@@ -124,14 +157,101 @@ fun EmergencyTypeScreen(app: AppState, onContinue: () -> Unit) {
                 Avatar(MockData.USER_NAME.first().toString(), 0)
                 Column(Modifier.padding(start = 14.dp)) {
                     Text("Vị trí hiện tại", color = SosColors.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text(MockData.ADDRESS, color = SosColors.Muted, fontSize = 15.sp)
+                    Text(
+                        text = liveLocation.address ?: when {
+                            liveLocation.currentLocation != null -> "Đã xác định tọa độ GPS"
+                            liveLocation.permissionLevel == LocationPermissionLevel.NONE -> "Chưa cấp quyền vị trí"
+                            else -> "Đang lấy vị trí hiện tại…"
+                        },
+                        color = SosColors.Muted,
+                        fontSize = 15.sp,
+                    )
                 }
             }
         }
 
-        Spacer(Modifier.weight(1f))
-        PrimaryButton("Tiếp tục – gửi SOS", onContinue, brush = SosBrushes.RedButton)
+        VSpace(10)
+        LocationAccessBanner(
+            permissionLevel = liveLocation.permissionLevel,
+            isGpsEnabled = liveLocation.isGpsEnabled,
+            settingsHelper = settingsHelper,
+            onPermissionOrGpsUpdated = {
+                scope.launch { onRefreshLocation() }
+            },
+        )
+
+        VSpace(12)
+        SosCard(Modifier.fillMaxWidth()) {
+            Text(
+                "Người nhận cảnh báo (${selectedContacts.size}/${app.contacts.size})",
+                color = SosColors.Ink,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            VSpace(8)
+            if (app.contacts.isEmpty()) {
+                Text(
+                    "Chưa có liên hệ khẩn cấp nào. Vẫn có thể gửi sự kiện hoặc gọi khẩn cấp.",
+                    color = SosColors.Muted,
+                    fontSize = 14.sp,
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    app.contacts.sortedBy { it.priority }.forEach { contact ->
+                        val picked = app.isRecipientSelected(contact.id)
+                        val chipShape = RoundedCornerShape(50)
+                        Text(
+                            text = if (picked) "✓ ${contact.name}" else contact.name,
+                            color = if (picked) SosColors.Navy else SosColors.Muted,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(chipShape)
+                                .background(if (picked) SosColors.BlueSoft else Color.White)
+                                .border(
+                                    1.dp,
+                                    if (picked) SosColors.Navy else SosColors.CardBorder,
+                                    chipShape,
+                                )
+                                .clickable { app.toggleRecipient(contact.id) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        VSpace(20)
+        PrimaryButton(
+            text = "Tiếp tục – gửi SOS",
+            onClick = {
+                if (!liveLocation.consent.granted) {
+                    showConsentDialog = true
+                } else {
+                    onContinue()
+                }
+            },
+            brush = SosBrushes.RedButton,
+        )
         VSpace(16)
+    }
+
+    if (showConsentDialog) {
+        LocationConsentDialog(
+            onConsent = {
+                showConsentDialog = false
+                onGrantLocationConsent()
+                onContinue()
+            },
+            onDecline = {
+                showConsentDialog = false
+                onContinue()
+            },
+            declineLabel = "Gửi SOS không kèm vị trí",
+        )
     }
 }
 
@@ -161,17 +281,30 @@ private fun TypeTile(type: EmergencyType, selected: Boolean, modifier: Modifier,
 // ---------- Đếm ngược ----------
 
 @Composable
-fun CountdownScreen(app: AppState, onFinished: () -> Unit, onCancelled: () -> Unit) {
+fun CountdownScreen(
+    app: AppState,
+    onFinished: () -> Unit,
+    onCancelled: () -> Unit,
+    sosState: SosSessionUiState = SosSessionUiState(),
+) {
     var secondsLeft by remember { mutableIntStateOf(app.countdownSeconds) }
     var showPin by remember { mutableStateOf(false) }
+    var hasTriggered by remember { mutableStateOf(false) }
     val currentOnFinished by rememberUpdatedState(onFinished)
 
+    fun triggerFinishedOnce() {
+        if (!hasTriggered) {
+            hasTriggered = true
+            currentOnFinished()
+        }
+    }
+
     LaunchedEffect(Unit) {
-        while (secondsLeft > 0) {
+        while (secondsLeft > 0 && !hasTriggered) {
             delay(1000)
             secondsLeft -= 1
         }
-        currentOnFinished()
+        triggerFinishedOnce()
     }
 
     GradientScreen(brush = SosBrushes.Countdown, scrollable = false) {
@@ -226,10 +359,15 @@ fun CountdownScreen(app: AppState, onFinished: () -> Unit, onCancelled: () -> Un
                 Text("${MockData.USER_NAME} cần giúp đỡ", color = SosColors.Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text("Chạm để xem chi tiết", color = SosColors.Ink.copy(alpha = 0.8f), fontSize = 15.sp)
             }
-            // TODO: mã OTP do server cấp khi tạo sự kiện SOS (xem SD10)
+            // Mã OTP lấy từ phản hồi server khi tạo sự kiện SOS (liên quan SD10); không hiển thị mã giả
             Column(horizontalAlignment = Alignment.End) {
                 Text("Mã OTP", color = SosColors.Ink.copy(alpha = 0.8f), fontSize = 14.sp)
-                Text("8547", color = SosColors.Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = sosState.otpCode ?: "Đang lấy…",
+                    color = SosColors.Ink,
+                    fontSize = if (sosState.otpCode != null) 28.sp else 16.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
 
@@ -244,7 +382,7 @@ fun CountdownScreen(app: AppState, onFinished: () -> Unit, onCancelled: () -> Un
             )
             PrimaryButton(
                 "Bỏ qua đếm ngược",
-                onClick = onFinished,
+                onClick = { triggerFinishedOnce() },
                 modifier = Modifier.weight(1f),
                 color = Color(0xFF3B0A14),
             )
@@ -296,32 +434,97 @@ private fun PinDialog(onDismiss: () -> Unit, onCorrect: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SentScreen(app: AppState, onCancel: () -> Unit) {
+fun SentScreen(
+    app: AppState,
+    onCancel: () -> Unit,
+    sosState: SosSessionUiState = SosSessionUiState(),
+    onRetrySos: () -> Unit = {},
+    liveLocation: LiveLocationUiState = LiveLocationUiState(),
+    locationSettingsHelper: LocationSettingsHelper? = null,
+    onRefreshLocation: suspend () -> Unit = {},
+    onOpenDetail: ((String) -> Unit)? = null,
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settingsHelper = remember(context, locationSettingsHelper) {
+        locationSettingsHelper ?: LocationSettingsHelper(context)
+    }
+    var dialWarning by remember { mutableStateOf<String?>(null) }
+
+    val heading = when {
+        sosState.phase == SosEventPhase.CREATING -> "Đang gửi cảnh báo…"
+        sosState.phase == SosEventPhase.ENDING -> "Đang kết thúc cảnh báo…"
+        sosState.phase == SosEventPhase.QUEUED_OFFLINE -> "Đã lưu vào hàng đợi"
+        sosState.phase == SosEventPhase.FAILED -> "Chưa gửi được SOS"
+        app.testMode -> "Hoàn tất thử nghiệm"
+        else -> "Đã báo cho gia đình"
+    }
 
     Column(Modifier.fillMaxSize()) {
-        MapPlaceholder(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            markerLabel = MockData.USER_NAME.first().toString(),
-        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            SosGoogleMap(
+                currentLocation = liveLocation.currentLocation,
+                trail = liveLocation.trail,
+                markerTitle = MockData.USER_NAME,
+                markerLabel = MockData.USER_NAME.first().toString(),
+                followUser = true,
+                showTrail = true,
+                isMyLocationLayerEnabled = liveLocation.permissionLevel != LocationPermissionLevel.NONE,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (liveLocation.isSharingActive) {
+                StatusChip(
+                    text = "● Đang chia sẻ vị trí trực tiếp",
+                    fg = SosColors.RedText,
+                    bg = SosColors.RedSoft,
+                    modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
                 .background(Color.White)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
         ) {
-            Box(
-                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(SosColors.BlueSoft),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = SosColors.Navy)
+                Box(
+                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(SosColors.BlueSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sosState.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = SosColors.Navy,
+                            strokeWidth = 3.dp,
+                        )
+                    } else {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = SosColors.Navy)
+                    }
+                }
+                val otpDisplay = when {
+                    sosState.otpCode != null -> "OTP · ${sosState.otpCode}"
+                    sosState.phase == SosEventPhase.QUEUED_OFFLINE -> "OTP · Chờ đồng bộ"
+                    sosState.phase == SosEventPhase.CREATING -> "OTP · Đang lấy mã…"
+                    else -> "OTP · Chưa cấp"
+                }
+                StatusChip(
+                    text = otpDisplay,
+                    fg = if (sosState.otpCode != null) SosColors.Navy else SosColors.Muted,
+                    bg = SosColors.BlueSoft,
+                )
             }
             VSpace(12)
             Text(
-                if (app.testMode) "Hoàn tất thử nghiệm" else "Đã báo cho gia đình",
+                heading,
                 color = SosColors.Ink,
-                fontSize = 30.sp,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
@@ -329,39 +532,134 @@ fun SentScreen(app: AppState, onCancel: () -> Unit) {
             VSpace(12)
 
             if (app.testMode) {
-                Text("✔ Không có cảnh báo thật nào được gửi", color = SosColors.Green, fontSize = 18.sp)
-            } else {
-                Text("✔ Tin nhắn cảnh báo đã được gửi", color = SosColors.Green, fontSize = 18.sp)
-                VSpace(6)
-                Text("✔ Vị trí của bạn đã được chia sẻ", color = SosColors.Green, fontSize = 18.sp)
+                Text(
+                    "✔ Chế độ thử nghiệm – không gửi cảnh báo thật",
+                    color = SosColors.Green,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            when (sosState.phase) {
+                SosEventPhase.CREATING -> {
+                    Text("Đang kết nối máy chủ SOS và xác nhận người nhận…", color = SosColors.Muted, fontSize = 16.sp)
+                }
+
+                SosEventPhase.QUEUED_OFFLINE -> {
+                    StatusChip(
+                        "NGOẠI TUYẾN · ${sosState.pendingOutboxCount} yêu cầu chờ đồng bộ",
+                        SosColors.Orange,
+                        SosColors.OrangeSoft,
+                    )
+                    VSpace(8)
+                    Text(
+                        sosState.errorMessage
+                            ?: "Mất mạng – yêu cầu SOS đã lưu vào hàng đợi và sẽ tự gửi khi có mạng.",
+                        color = SosColors.Orange,
+                        fontSize = 15.sp,
+                    )
+                }
+
+                SosEventPhase.FAILED -> {
+                    Text(
+                        sosState.errorMessage ?: "Không thể tạo sự kiện SOS. Vui lòng thử lại.",
+                        color = SosColors.RedText,
+                        fontSize = 15.sp,
+                    )
+                    VSpace(10)
+                    PrimaryButton("Thử gửi lại", onRetrySos, brush = SosBrushes.RedButton)
+                }
+
+                else -> {
+                    if (!app.testMode) {
+                        Text("✔ Yêu cầu cảnh báo đã được ghi nhận", color = SosColors.Green, fontSize = 17.sp)
+                        VSpace(6)
+                        Text("✔ Đang theo dõi trạng thái người nhận", color = SosColors.Green, fontSize = 17.sp)
+                    }
+                }
+            }
+
+            if (sosState.recipients.isNotEmpty()) {
                 VSpace(12)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    MockData.deliveries.forEach { (name, status) ->
-                        val (fg, bg) = status.colors()
-                        StatusChip("$name · ${status.label}", fg, bg)
+                    sosState.recipients.forEach { recipient ->
+                        val (fg, bg) = recipient.status.colors()
+                        StatusChip("${recipient.name} · ${recipient.statusLabel}", fg, bg)
                     }
                 }
-                VSpace(12)
-                Text(
-                    "Chỉ hiện “Đã nhận” khi máy chủ xác nhận. Mất mạng? Gọi 113 hoặc 115 ngay.",
-                    color = SosColors.Muted,
-                    fontSize = 15.sp,
+            }
+
+            if (sosState.smsNotice != null) {
+                VSpace(10)
+                Text(sosState.smsNotice, color = SosColors.Muted, fontSize = 14.sp)
+            }
+            val fallbackSmsIntent = sosState.smsFallbackIntent
+            if (fallbackSmsIntent != null && !app.testMode) {
+                VSpace(8)
+                OutlineButton(
+                    text = "Mở ứng dụng Tin nhắn để gửi SMS thủ công",
+                    onClick = { runCatching { context.startActivity(fallbackSmsIntent) } },
+                    borderColor = SosColors.Navy,
+                    textColor = SosColors.Navy,
+                    height = 46.dp,
                 )
             }
 
-            VSpace(20)
-            PrimaryButton("Gọi 113", { context.dial("113") }, brush = SosBrushes.RedButton)
+            if (liveLocation.consent.granted) {
+                VSpace(10)
+                LocationAccessBanner(
+                    permissionLevel = liveLocation.permissionLevel,
+                    isGpsEnabled = liveLocation.isGpsEnabled,
+                    settingsHelper = settingsHelper,
+                    onPermissionOrGpsUpdated = {
+                        scope.launch { onRefreshLocation() }
+                    },
+                )
+            }
+
             VSpace(12)
-            OutlineButton("Hủy cảnh báo – Tôi đã an toàn", onCancel)
+            Text(
+                "Đã gửi ≠ Đã chuyển phát ≠ Đã xác nhận. Chỉ hiện “Đã xác nhận” khi người nhận bấm hỗ trợ. Mất mạng? Gọi 113 hoặc 115 ngay.",
+                color = SosColors.Muted,
+                fontSize = 14.sp,
+            )
+
+            if (dialWarning != null) {
+                VSpace(8)
+                Text(dialWarning ?: "", color = SosColors.RedText, fontSize = 14.sp)
+            }
+
+            VSpace(16)
+            val activeId = sosState.activeEventId
+            if (activeId != null && onOpenDetail != null) {
+                OutlineButton(
+                    text = "Xem chi tiết sự kiện",
+                    onClick = { onOpenDetail(activeId) },
+                    borderColor = SosColors.Navy,
+                    textColor = SosColors.Navy,
+                    height = 48.dp,
+                )
+                VSpace(10)
+            }
+            PrimaryButton(
+                text = if (app.testMode) "Gọi 113 (bị chặn ở chế độ thử)" else "Gọi 113",
+                onClick = {
+                    context.safeDial("113", app.testMode) { dialWarning = it }
+                },
+                brush = SosBrushes.RedButton,
+            )
+            VSpace(12)
+            OutlineButton(
+                text = if (sosState.phase == SosEventPhase.ENDING) "Đang hủy cảnh báo…" else "Hủy cảnh báo – Tôi đã an toàn",
+                onClick = {
+                    if (sosState.phase != SosEventPhase.ENDING) onCancel()
+                },
+            )
         }
     }
 }
 
-private fun DeliveryStatus.colors(): Pair<Color, Color> = when (this) {
-    DeliveryStatus.RECEIVED -> SosColors.Green to SosColors.GreenSoft
-    DeliveryStatus.SENDING -> SosColors.Orange to SosColors.OrangeSoft
-    DeliveryStatus.FAILED -> SosColors.RedText to SosColors.RedSoft
-}
+private fun DeliveryStatus.colors(): Pair<Color, Color> = chipColors()
