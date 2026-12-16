@@ -24,4 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "SOSSAFE"
 include(":app")
- 
+include(":backend")
