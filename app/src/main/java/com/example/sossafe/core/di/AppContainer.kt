@@ -2,6 +2,9 @@ package com.example.sossafe.core.di
 
 import android.content.Context
 import com.example.sossafe.BuildConfig
+import com.example.sossafe.audio.AudioEvidenceCoordinator
+import com.example.sossafe.audio.AudioEvidenceEncryptor
+import com.example.sossafe.audio.SharedPrefsAudioEvidenceIndexStore
 import com.example.sossafe.core.contract.AndroidPermissionGate
 import com.example.sossafe.core.contract.AuthTokenProvider
 import com.example.sossafe.core.contract.InMemoryAuthTokenProvider
@@ -20,6 +23,12 @@ import com.example.sossafe.location.LocationTracker
 import com.example.sossafe.messaging.SosNotificationHelper
 import com.example.sossafe.messaging.SosRealtimeBus
 import com.example.sossafe.messaging.SosSmsSender
+import com.example.sossafe.security.AndroidKeystoreCryptoBox
+import com.example.sossafe.security.PinManager
+import com.example.sossafe.security.ProtectionSettingsStore
+import com.example.sossafe.security.SharedPrefsEncryptedBlobStore
+import com.example.sossafe.security.SharedPrefsProtectionSettingsStore
+import com.example.sossafe.sensor.ProtectionRuntimeCoordinator
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -53,6 +62,11 @@ interface AppContainer {
     val sosRealtimeBus: SosRealtimeBus
     val sosNotificationHelper: SosNotificationHelper
     val sosSmsSender: SosSmsSender
+    val pinManager: PinManager
+    val protectionSettingsStore: ProtectionSettingsStore
+    val protectionRuntimeCoordinator: ProtectionRuntimeCoordinator
+    val audioEvidenceEncryptor: AudioEvidenceEncryptor
+    val audioEvidenceCoordinator: AudioEvidenceCoordinator
 }
 
 class DefaultAppContainer(
@@ -65,8 +79,22 @@ class DefaultAppContainer(
 
     override val appContext: Context = context.applicationContext
 
+    override val pinManager: PinManager by lazy {
+        PinManager(
+            blobStore = SharedPrefsEncryptedBlobStore(appContext),
+            cryptoBox = AndroidKeystoreCryptoBox(AndroidKeystoreCryptoBox.DEFAULT_KEY_ALIAS),
+        )
+    }
+
+    override val protectionSettingsStore: ProtectionSettingsStore by lazy {
+        SharedPrefsProtectionSettingsStore(appContext)
+    }
+
     override val permissionGate: PermissionGate =
-        permissionGateOverride ?: AndroidPermissionGate(appContext)
+        permissionGateOverride ?: AndroidPermissionGate(
+            context = appContext,
+            pinVerifier = { inputPin -> pinManager.verifyPin(inputPin) },
+        )
 
     override val json: Json = Json {
         ignoreUnknownKeys = true
@@ -158,6 +186,28 @@ class DefaultAppContainer(
         SosSmsSender(
             context = appContext,
             permissionGate = permissionGate,
+        )
+    }
+
+    override val protectionRuntimeCoordinator: ProtectionRuntimeCoordinator by lazy {
+        ProtectionRuntimeCoordinator(
+            appContext = appContext,
+            settingsStore = protectionSettingsStore,
+        )
+    }
+
+    override val audioEvidenceEncryptor: AudioEvidenceEncryptor by lazy {
+        AudioEvidenceEncryptor(
+            cryptoBox = AndroidKeystoreCryptoBox(AndroidKeystoreCryptoBox.AUDIO_KEY_ALIAS),
+        )
+    }
+
+    override val audioEvidenceCoordinator: AudioEvidenceCoordinator by lazy {
+        AudioEvidenceCoordinator(
+            appContext = appContext,
+            permissionGate = permissionGate,
+            settingsStore = protectionSettingsStore,
+            indexStore = SharedPrefsAudioEvidenceIndexStore(appContext, json),
         )
     }
 }

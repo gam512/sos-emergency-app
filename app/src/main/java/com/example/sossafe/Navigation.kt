@@ -43,12 +43,16 @@ import androidx.navigation.navDeepLink
 import com.example.sossafe.core.di.rememberAppContainer
 import com.example.sossafe.core.di.rememberViewModelFactory
 import com.example.sossafe.messaging.SosRealtimeEvent
+import com.example.sossafe.security.ProtectionScoreCalculator
+import com.example.sossafe.sensor.SosTriggerSource
 import com.example.sossafe.sos.ReceiverViewModel
 import com.example.sossafe.sos.SosEventDetailViewModel
+import com.example.sossafe.sos.SosEventPhase
 import com.example.sossafe.sos.SosViewModel
 import com.example.sossafe.ui.screens.AddContactScreen
 import com.example.sossafe.ui.screens.ContactsScreen
 import com.example.sossafe.ui.screens.CountdownScreen
+import com.example.sossafe.ui.screens.DisguiseCalculatorScreen
 import com.example.sossafe.ui.screens.EmergencyTypeScreen
 import com.example.sossafe.ui.screens.GesturesScreen
 import com.example.sossafe.ui.screens.HistoryScreen
@@ -56,6 +60,7 @@ import com.example.sossafe.ui.screens.HomeScreen
 import com.example.sossafe.ui.screens.LoginScreen
 import com.example.sossafe.ui.screens.MapScreen
 import com.example.sossafe.ui.screens.PermissionScreen
+import com.example.sossafe.ui.screens.PinSetupScreen
 import com.example.sossafe.ui.screens.ReceiverScreen
 import com.example.sossafe.ui.screens.RegisterScreen
 import com.example.sossafe.ui.screens.SentScreen
@@ -86,6 +91,10 @@ object Routes {
     const val SOS_DETAIL = "sos_detail/{id}"
     const val RECEIVER = "receiver/{id}"
 
+    // Màn hình bổ sung Thành viên 3 (Chí Hải): cài đặt PIN & giao diện ngụy trang
+    const val PIN_SETUP = "pin_setup"
+    const val DISGUISE = "disguise"
+
     fun sosDetailRoute(id: String): String = "sos_detail/$id"
     fun receiverRoute(id: String): String = "receiver/$id"
 }
@@ -109,13 +118,20 @@ private fun NavController.navigateTab(route: String) {
 }
 
 @Composable
-fun SosSafeApp(initialReceiverEventId: String? = null) {
+fun SosSafeApp(
+    initialReceiverEventId: String? = null,
+    initialGestureTrigger: SosTriggerSource? = null,
+) {
     val nav = rememberNavController()
     val app = remember { AppState() }
     val activity = LocalContext.current as ComponentActivity
     val appContainer = rememberAppContainer()
     val locationCoordinator = appContainer.locationSharingCoordinator
     val locationSettingsHelper = appContainer.locationSettingsHelper
+    val protectionSettings by appContainer.protectionSettingsStore.settings.collectAsState()
+    val protectionRuntime by appContainer.protectionRuntimeCoordinator.runtimeState.collectAsState()
+    val pinConfigState by appContainer.pinManager.state.collectAsState()
+    val audioEvidenceState by appContainer.audioEvidenceCoordinator.state.collectAsState()
     val sosViewModel: SosViewModel = viewModel(
         viewModelStoreOwner = activity,
         factory = rememberViewModelFactory { container ->
@@ -136,6 +152,42 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
 
     val isAuthenticated = hasToken || hasLoggedInSession
 
+    LaunchedEffect(protectionSettings.countdownSeconds) {
+        app.countdownSeconds = protectionSettings.countdownSeconds
+    }
+
+    // Tự động bắt đầu ghi âm bằng chứng (nếu đã đồng ý & có quyền Micro) khi SOS thật đi vào ACTIVE/QUEUED_OFFLINE
+    LaunchedEffect(sosState.phase, sosState.activeEventId, sosState.isTestMode) {
+        when (sosState.phase) {
+            SosEventPhase.ACTIVE, SosEventPhase.QUEUED_OFFLINE -> {
+                val activeId = sosState.activeEventId
+                if (!activeId.isNullOrBlank() && !audioEvidenceState.isRecording) {
+                    appContainer.audioEvidenceCoordinator.startRecordingForSosIfPermitted(
+                        sosEventId = activeId,
+                        isTestMode = sosState.isTestMode,
+                    )
+                }
+            }
+            SosEventPhase.ENDED, SosEventPhase.IDLE -> {
+                if (audioEvidenceState.isRecording) {
+                    appContainer.audioEvidenceCoordinator.stopRecording()
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun openGestureCountdown() {
+        sosViewModel.prepareNewSession(
+            emergencyType = app.selectedType ?: EmergencyType.OTHER,
+            recipients = app.selectedContacts(),
+            isTestMode = app.testMode,
+        )
+        nav.navigate(Routes.COUNTDOWN) {
+            launchSingleTop = true
+        }
+    }
+
     fun openReceiverOrQueueAfterLogin(eventId: String) {
         if (eventId == ReceiverViewModel.PREVIEW_EVENT_ID || isAuthenticated) {
             nav.navigate(Routes.receiverRoute(eventId)) {
@@ -155,10 +207,18 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
         }
     }
 
+    LaunchedEffect(initialGestureTrigger) {
+        if (initialGestureTrigger != null) {
+            openGestureCountdown()
+        }
+    }
+
     LaunchedEffect(appContainer.sosRealtimeBus, isAuthenticated) {
         appContainer.sosRealtimeBus.events.collect { event ->
-            if (event is SosRealtimeEvent.OpenReceiverEvent) {
-                openReceiverOrQueueAfterLogin(event.sosEventId)
+            when (event) {
+                is SosRealtimeEvent.OpenReceiverEvent -> openReceiverOrQueueAfterLogin(event.sosEventId)
+                is SosRealtimeEvent.GestureSosTriggered -> openGestureCountdown()
+                else -> Unit
             }
         }
     }
@@ -249,6 +309,12 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
                 composable(Routes.GESTURES) {
                     GesturesScreen(
                         app = app,
+                        protectionSettings = protectionSettings,
+                        runtimeState = protectionRuntime,
+                        onUpdateSettings = { transform ->
+                            appContainer.protectionSettingsStore.update(transform)
+                            appContainer.protectionRuntimeCoordinator.syncServiceWithSettings()
+                        },
                         onTest = {
                             app.testMode = true
                             sosViewModel.prepareNewSession(
@@ -288,7 +354,54 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
                 composable(Routes.CONTACTS) {
                     ContactsScreen(app = app, onAdd = { nav.navigate(Routes.ADD_CONTACT) })
                 }
-                composable(Routes.SETTINGS) { SettingsScreen() }
+                composable(Routes.SETTINGS) {
+                    val hasAudioPerm = appContainer.permissionGate.hasRecordAudioPermission()
+                    val scoreBreakdown = ProtectionScoreCalculator.calculate(
+                        settings = protectionSettings,
+                        pinState = pinConfigState,
+                        locationPermission = appContainer.permissionGate.locationPermissionLevel(),
+                        hasNotificationPermission = appContainer.permissionGate.hasNotificationPermission(),
+                        hasRecordAudioPermission = hasAudioPerm,
+                        emergencyContactCount = app.contacts.size,
+                    )
+                    SettingsScreen(
+                        protectionSettings = protectionSettings,
+                        pinState = pinConfigState,
+                        scoreBreakdown = scoreBreakdown,
+                        audioState = audioEvidenceState,
+                        hasRecordAudioPermission = hasAudioPerm,
+                        onUpdateSettings = { transform ->
+                            appContainer.protectionSettingsStore.update(transform)
+                            appContainer.protectionRuntimeCoordinator.syncServiceWithSettings()
+                        },
+                        onOpenPinSetup = { nav.navigate(Routes.PIN_SETUP) },
+                        onOpenDisguiseMode = { nav.navigate(Routes.DISGUISE) },
+                        onDeleteAudioEvidence = { id ->
+                            appContainer.audioEvidenceCoordinator.deleteEvidence(id)
+                        },
+                    )
+                }
+                composable(Routes.PIN_SETUP) {
+                    PinSetupScreen(
+                        pinState = pinConfigState,
+                        onSavePins = { safe, confirmSafe, duress, confirmDuress ->
+                            appContainer.pinManager.savePins(safe, confirmSafe, duress, confirmDuress)
+                        },
+                        onVerifyPin = { pin -> appContainer.permissionGate.verifyCancelPin(pin) },
+                        onClearPins = { appContainer.pinManager.clearPins() },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+                composable(Routes.DISGUISE) {
+                    DisguiseCalculatorScreen(
+                        isPinConfigured = pinConfigState.hasSafePin,
+                        onVerifyUnlockPin = { pin -> appContainer.permissionGate.verifyCancelPin(pin) },
+                        onExitDisguise = {
+                            appContainer.protectionSettingsStore.update { it.copy(disguiseModeEnabled = false) }
+                            nav.popBackStack()
+                        },
+                    )
+                }
 
                 composable(Routes.HISTORY) {
                     HistoryScreen(
@@ -322,6 +435,8 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
                     CountdownScreen(
                         app = app,
                         sosState = sosState,
+                        isPinConfigured = pinConfigState.hasSafePin,
+                        verifyPin = { pin -> appContainer.permissionGate.verifyCancelPin(pin) },
                         onFinished = {
                             sosViewModel.triggerCreateSos(
                                 emergencyType = app.selectedType ?: EmergencyType.OTHER,
@@ -334,6 +449,15 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
                             sosViewModel.cancelBeforeSend()
                             nav.popBackStack(Routes.HOME, false)
                         },
+                        onDuressCancel = {
+                            // SD12: PIN ép buộc → đóng màn hình như đã hủy nhưng vẫn gửi SOS ngầm
+                            sosViewModel.triggerCreateSos(
+                                emergencyType = app.selectedType ?: EmergencyType.OTHER,
+                                recipients = app.selectedContacts(),
+                                isTestMode = app.testMode,
+                            )
+                            nav.popBackStack(Routes.HOME, false)
+                        },
                     )
                 }
                 composable(Routes.SENT) {
@@ -342,15 +466,23 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
                         sosState = sosState,
                         liveLocation = liveLocation,
                         locationSettingsHelper = locationSettingsHelper,
+                        audioState = audioEvidenceState,
+                        isPinConfigured = pinConfigState.hasSafePin,
+                        verifyPin = { pin -> appContainer.permissionGate.verifyCancelPin(pin) },
                         onRefreshLocation = { locationCoordinator.refreshOneShotLocation() },
                         onRetrySos = { sosViewModel.retryCreateSos() },
                         onOpenDetail = { eventId ->
                             nav.navigate(Routes.sosDetailRoute(eventId))
                         },
                         onCancel = {
+                            appContainer.audioEvidenceCoordinator.stopRecording()
                             sosViewModel.endActiveSos(reason = "USER_SAFE") {
                                 nav.popBackStack(Routes.HOME, false)
                             }
+                        },
+                        onDuressCancel = {
+                            // SD12: Hiển thị như đã hủy (quay về Trang chủ), KHÔNG dừng SOS / GPS / ghi âm
+                            nav.popBackStack(Routes.HOME, false)
                         },
                     )
                 }
@@ -382,9 +514,18 @@ fun SosSafeApp(initialReceiverEventId: String? = null) {
                     SosEventDetailScreen(
                         uiState = detailState,
                         liveLocation = liveLocation,
+                        isPinConfigured = pinConfigState.hasSafePin,
+                        verifyPin = { pin -> appContainer.permissionGate.verifyCancelPin(pin) },
                         onBack = { nav.popBackStack() },
                         onRefresh = { detailVm.refresh() },
-                        onConfirmEndSos = { detailVm.endEvent(reason = "USER_SAFE") },
+                        onConfirmEndSos = {
+                            appContainer.audioEvidenceCoordinator.stopRecording()
+                            detailVm.endEvent(reason = "USER_SAFE")
+                        },
+                        onDuressEndSos = {
+                            // SD12: Quay về màn hình trước như đã hủy nhưng giữ SOS tiếp tục chạy ngầm
+                            nav.popBackStack(Routes.HOME, false)
+                        },
                     )
                 }
                 composable(

@@ -53,7 +53,9 @@ import com.example.sossafe.AppState
 import com.example.sossafe.DeliveryStatus
 import com.example.sossafe.EmergencyType
 import com.example.sossafe.MockData
+import com.example.sossafe.audio.AudioEvidenceUiState
 import com.example.sossafe.core.contract.LocationPermissionLevel
+import com.example.sossafe.core.contract.PinVerifyResult
 import com.example.sossafe.location.LiveLocationUiState
 import com.example.sossafe.location.LocationSettingsHelper
 import com.example.sossafe.sos.SosEventPhase
@@ -64,6 +66,7 @@ import com.example.sossafe.ui.components.GradientScreen
 import com.example.sossafe.ui.components.LocationAccessBanner
 import com.example.sossafe.ui.components.LocationConsentDialog
 import com.example.sossafe.ui.components.OutlineButton
+import com.example.sossafe.ui.components.PinVerifyDialog
 import com.example.sossafe.ui.components.PrimaryButton
 import com.example.sossafe.ui.components.ScreenTitle
 import com.example.sossafe.ui.components.SosCard
@@ -286,6 +289,9 @@ fun CountdownScreen(
     onFinished: () -> Unit,
     onCancelled: () -> Unit,
     sosState: SosSessionUiState = SosSessionUiState(),
+    isPinConfigured: Boolean = false,
+    verifyPin: suspend (String) -> PinVerifyResult = { PinVerifyResult.NotConfigured },
+    onDuressCancel: () -> Unit = onFinished,
 ) {
     var secondsLeft by remember { mutableIntStateOf(app.countdownSeconds) }
     var showPin by remember { mutableStateOf(false) }
@@ -391,43 +397,24 @@ fun CountdownScreen(
     }
 
     if (showPin) {
-        PinDialog(onDismiss = { showPin = false }, onCorrect = onCancelled)
+        PinVerifyDialog(
+            title = "Nhập PIN để hủy SOS",
+            subtitle = "Nhập PIN an toàn để dừng đếm ngược. Nếu sai PIN, đồng hồ vẫn tiếp tục đếm.",
+            isPinConfigured = isPinConfigured,
+            verifyPin = verifyPin,
+            onDismiss = { showPin = false },
+            onSafeVerified = {
+                hasTriggered = true
+                showPin = false
+                onCancelled()
+            },
+            onDuressVerified = {
+                hasTriggered = true
+                showPin = false
+                onDuressCancel()
+            },
+        )
     }
-}
-
-@Composable
-private fun PinDialog(onDismiss: () -> Unit, onCorrect: () -> Unit) {
-    var pin by remember { mutableStateOf("") }
-    var wrong by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Nhập PIN để hủy SOS") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = pin,
-                    onValueChange = {
-                        pin = it.filter { c -> c.isDigit() }.take(6)
-                        wrong = false
-                    },
-                    singleLine = true,
-                    isError = wrong,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                )
-                if (wrong) {
-                    Text("PIN sai, tiếp tục đếm ngược", color = SosColors.RedText, fontSize = 13.sp)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { if (pin == MockData.DEMO_PIN) onCorrect() else wrong = true }) {
-                Text("Xác nhận")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
-    )
 }
 
 // ---------- Đã gửi cảnh báo ----------
@@ -443,6 +430,10 @@ fun SentScreen(
     locationSettingsHelper: LocationSettingsHelper? = null,
     onRefreshLocation: suspend () -> Unit = {},
     onOpenDetail: ((String) -> Unit)? = null,
+    audioState: AudioEvidenceUiState = AudioEvidenceUiState(),
+    isPinConfigured: Boolean = false,
+    verifyPin: suspend (String) -> PinVerifyResult = { PinVerifyResult.NotConfigured },
+    onDuressCancel: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -450,6 +441,7 @@ fun SentScreen(
         locationSettingsHelper ?: LocationSettingsHelper(context)
     }
     var dialWarning by remember { mutableStateOf<String?>(null) }
+    var showCancelPinDialog by remember { mutableStateOf(false) }
 
     val heading = when {
         sosState.phase == SosEventPhase.CREATING -> "Đang gửi cảnh báo…"
@@ -608,6 +600,18 @@ fun SentScreen(
                 )
             }
 
+            if (audioState.isRecording) {
+                VSpace(10)
+                StatusChip(
+                    text = "🎙 Đang ghi âm bằng chứng (mã hóa) · ${audioState.elapsedSeconds}s",
+                    fg = SosColors.RedText,
+                    bg = SosColors.RedSoft,
+                )
+            } else if (audioState.lastNotice != null) {
+                VSpace(8)
+                Text(audioState.lastNotice, color = SosColors.Muted, fontSize = 13.sp)
+            }
+
             if (liveLocation.consent.granted) {
                 VSpace(10)
                 LocationAccessBanner(
@@ -655,10 +659,30 @@ fun SentScreen(
             OutlineButton(
                 text = if (sosState.phase == SosEventPhase.ENDING) "Đang hủy cảnh báo…" else "Hủy cảnh báo – Tôi đã an toàn",
                 onClick = {
-                    if (sosState.phase != SosEventPhase.ENDING) onCancel()
+                    if (sosState.phase != SosEventPhase.ENDING) {
+                        showCancelPinDialog = true
+                    }
                 },
             )
         }
+    }
+
+    if (showCancelPinDialog) {
+        PinVerifyDialog(
+            title = "Xác thực hủy cảnh báo SOS",
+            subtitle = "Nhập PIN an toàn để kết thúc sự kiện SOS và báo với người thân rằng bạn đã an toàn.",
+            isPinConfigured = isPinConfigured,
+            verifyPin = verifyPin,
+            onDismiss = { showCancelPinDialog = false },
+            onSafeVerified = {
+                showCancelPinDialog = false
+                onCancel()
+            },
+            onDuressVerified = {
+                showCancelPinDialog = false
+                onDuressCancel()
+            },
+        )
     }
 }
 

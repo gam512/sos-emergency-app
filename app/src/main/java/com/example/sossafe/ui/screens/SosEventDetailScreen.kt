@@ -36,12 +36,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sossafe.MockData
+import com.example.sossafe.core.contract.PinVerifyResult
 import com.example.sossafe.location.LiveLocationUiState
 import com.example.sossafe.sos.SosEventDetailUiState
 import com.example.sossafe.sos.chipColors
 import com.example.sossafe.ui.components.Avatar
 import com.example.sossafe.ui.components.GradientScreen
 import com.example.sossafe.ui.components.OutlineButton
+import com.example.sossafe.ui.components.PinVerifyDialog
 import com.example.sossafe.ui.components.PrimaryButton
 import com.example.sossafe.ui.components.SectionLabel
 import com.example.sossafe.ui.components.SosCard
@@ -63,6 +65,9 @@ fun SosEventDetailScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onConfirmEndSos: () -> Unit,
+    isPinConfigured: Boolean = false,
+    verifyPin: suspend (String) -> PinVerifyResult = { PinVerifyResult.NotConfigured },
+    onDuressEndSos: () -> Unit = onBack,
 ) {
     var showEndConfirmDialog by remember { mutableStateOf(false) }
 
@@ -278,28 +283,19 @@ fun SosEventDetailScreen(
     }
 
     if (showEndConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showEndConfirmDialog = false },
-            title = { Text("Xác nhận kết thúc SOS?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "Ứng dụng sẽ dừng ngay việc thu thập/chia sẻ vị trí GPS và báo cho người thân rằng bạn đã an toàn.",
-                )
+        PinVerifyDialog(
+            title = "Xác nhận kết thúc SOS",
+            subtitle = "Nhập PIN an toàn để dừng chia sẻ vị trí và thông báo bạn đã an toàn.",
+            isPinConfigured = isPinConfigured,
+            verifyPin = verifyPin,
+            onDismiss = { showEndConfirmDialog = false },
+            onSafeVerified = {
+                showEndConfirmDialog = false
+                onConfirmEndSos()
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showEndConfirmDialog = false
-                        onConfirmEndSos()
-                    },
-                ) {
-                    Text("Kết thúc SOS", color = SosColors.RedText, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEndConfirmDialog = false }) {
-                    Text("Tiếp tục chia sẻ", color = SosColors.Muted)
-                }
+            onDuressVerified = {
+                showEndConfirmDialog = false
+                onDuressEndSos()
             },
         )
     }

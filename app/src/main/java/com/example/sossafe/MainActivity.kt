@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.example.sossafe.messaging.SosNotificationHelper
 import com.example.sossafe.messaging.SosRealtimeEvent
+import com.example.sossafe.sensor.SosProtectionService
+import com.example.sossafe.sensor.SosTriggerSource
 import com.example.sossafe.ui.theme.SosSafeTheme
 
 class MainActivity : ComponentActivity() {
@@ -15,8 +17,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val container = (application as SosApplication).container
         container.sosNotificationHelper.ensureChannels()
+        // Đồng bộ trạng thái dịch vụ bảo vệ nền theo cài đặt đã lưu
+        container.protectionRuntimeCoordinator.syncServiceWithSettings()
 
         val initialReceiverEventId = extractReceiverEventId(intent)
+        val initialGestureTrigger = extractGestureTriggerSource(intent)
 
         // Giao diện sáng cố định, thanh trạng thái trong suốt với biểu tượng tối
         enableEdgeToEdge(
@@ -27,7 +32,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             SosSafeTheme {
-                SosSafeApp(initialReceiverEventId = initialReceiverEventId)
+                SosSafeApp(
+                    initialReceiverEventId = initialReceiverEventId,
+                    initialGestureTrigger = initialGestureTrigger,
+                )
             }
         }
     }
@@ -35,9 +43,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val eventId = extractReceiverEventId(intent) ?: return
         val container = (application as SosApplication).container
+        val gestureTrigger = extractGestureTriggerSource(intent)
+        if (gestureTrigger != null) {
+            container.sosRealtimeBus.emit(SosRealtimeEvent.GestureSosTriggered(gestureTrigger))
+            return
+        }
+        val eventId = extractReceiverEventId(intent) ?: return
         container.sosRealtimeBus.emit(SosRealtimeEvent.OpenReceiverEvent(eventId))
+    }
+
+    private fun extractGestureTriggerSource(intent: Intent?): SosTriggerSource? {
+        if (intent?.action != SosProtectionService.ACTION_TRIGGER_SOS_COUNTDOWN) return null
+        val name = intent.getStringExtra(SosProtectionService.EXTRA_TRIGGER_SOURCE)
+        return runCatching { SosTriggerSource.valueOf(name ?: "") }
+            .getOrDefault(SosTriggerSource.NOTIFICATION_QUICK_ACTION)
     }
 
     private fun extractReceiverEventId(intent: Intent?): String? {

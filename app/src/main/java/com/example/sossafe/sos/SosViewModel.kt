@@ -115,7 +115,8 @@ class SosViewModel(
                             }
                         }
 
-                        is SosRealtimeEvent.OpenReceiverEvent -> Unit
+                        is SosRealtimeEvent.OpenReceiverEvent,
+                        is SosRealtimeEvent.GestureSosTriggered -> Unit
                     }
                 }
             }
