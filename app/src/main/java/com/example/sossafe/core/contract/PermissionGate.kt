@@ -20,8 +20,10 @@ enum class LocationPermissionLevel {
  */
 sealed interface PinVerifyResult {
     data object Verified : PinVerifyResult
+    data object Duress : PinVerifyResult
     data object Invalid : PinVerifyResult
     data object NotConfigured : PinVerifyResult
+    data class LockedOut(val remainingSeconds: Int) : PinVerifyResult
 }
 
 /**
@@ -40,6 +42,7 @@ interface PermissionGate {
     fun hasBackgroundLocationPermission(): Boolean
     fun hasNotificationPermission(): Boolean
     fun hasSendSmsPermission(): Boolean
+    fun hasRecordAudioPermission(): Boolean = false
     suspend fun verifyCancelPin(inputPin: String): PinVerifyResult
 }
 
@@ -80,6 +83,8 @@ class AndroidPermissionGate(
 
     override fun hasSendSmsPermission(): Boolean = isGranted(Manifest.permission.SEND_SMS)
 
+    override fun hasRecordAudioPermission(): Boolean = isGranted(Manifest.permission.RECORD_AUDIO)
+
     override suspend fun verifyCancelPin(inputPin: String): PinVerifyResult = pinVerifier(inputPin)
 
     private fun isGranted(permission: String): Boolean =
@@ -94,11 +99,13 @@ class FakePermissionGate(
     var backgroundLocationGranted: Boolean = false,
     var notificationGranted: Boolean = true,
     var sendSmsGranted: Boolean = true,
+    var recordAudioGranted: Boolean = false,
     var pinResult: PinVerifyResult = PinVerifyResult.Verified,
 ) : PermissionGate {
     override fun locationPermissionLevel(): LocationPermissionLevel = locationLevel
     override fun hasBackgroundLocationPermission(): Boolean = backgroundLocationGranted
     override fun hasNotificationPermission(): Boolean = notificationGranted
     override fun hasSendSmsPermission(): Boolean = sendSmsGranted
+    override fun hasRecordAudioPermission(): Boolean = recordAudioGranted
     override suspend fun verifyCancelPin(inputPin: String): PinVerifyResult = pinResult
 }

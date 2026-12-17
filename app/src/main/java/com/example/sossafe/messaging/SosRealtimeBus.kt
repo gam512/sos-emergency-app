@@ -2,6 +2,7 @@ package com.example.sossafe.messaging
 
 import com.example.sossafe.DeliveryStatus
 import com.example.sossafe.core.contract.DeliveryReportChannel
+import com.example.sossafe.sensor.SosTriggerSource
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -24,6 +25,11 @@ sealed interface SosRealtimeEvent {
     /** Deep link mở màn hình người nhận khi MainActivity nhận onNewIntent (singleTop). */
     data class OpenReceiverEvent(
         val sosEventId: String,
+    ) : SosRealtimeEvent
+
+    /** Sự kiện kích hoạt SOS từ cảm biến lắc 3 lần hoặc nút SOS nhanh trên thông báo (SD07). */
+    data class GestureSosTriggered(
+        val source: SosTriggerSource,
     ) : SosRealtimeEvent
 }
 

@@ -285,7 +285,8 @@ class SosEventDetailViewModel(
                             loadDetail(showSpinner = false)
                         }
                     }
-                    is SosRealtimeEvent.OpenReceiverEvent -> Unit
+                    is SosRealtimeEvent.OpenReceiverEvent,
+                    is SosRealtimeEvent.GestureSosTriggered -> Unit
                 }
             }
         }

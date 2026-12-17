@@ -1,5 +1,12 @@
 package com.example.sossafe.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.BatteryFull
@@ -26,9 +34,12 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,11 +56,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import com.example.sossafe.AppState
 import com.example.sossafe.MockData
+import com.example.sossafe.audio.AudioEvidenceUiState
 import com.example.sossafe.core.contract.LocationPermissionLevel
 import com.example.sossafe.location.LiveLocationUiState
 import com.example.sossafe.location.LocationSettingsHelper
+import com.example.sossafe.security.PinConfigState
+import com.example.sossafe.security.ProtectionScoreBreakdown
+import com.example.sossafe.security.ProtectionSettings
+import com.example.sossafe.security.ShakeSensitivity
+import com.example.sossafe.sensor.ProtectionRuntimeState
 import com.example.sossafe.ui.components.Avatar
 import com.example.sossafe.ui.components.GradientScreen
 import com.example.sossafe.ui.components.LocationAccessBanner
@@ -66,8 +84,9 @@ import com.example.sossafe.ui.components.SosSwitch
 import com.example.sossafe.ui.components.StatusChip
 import com.example.sossafe.ui.components.VSpace
 import com.example.sossafe.ui.components.formatRelativeTimeVi
-import com.example.sossafe.ui.components.safeDial
 import com.example.sossafe.ui.components.maskPhone
+import com.example.sossafe.ui.components.openAppDetailsSettings
+import com.example.sossafe.ui.components.safeDial
 import com.example.sossafe.ui.components.sosFieldColors
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
@@ -79,26 +98,136 @@ import kotlin.math.roundToInt
 // =====================================================================
 
 @Composable
-fun GesturesScreen(app: AppState, onTest: () -> Unit) {
-    var holdOn by remember { mutableStateOf(true) }
-    var shakeOn by remember { mutableStateOf(true) }
-    var powerOn by remember { mutableStateOf(false) }
+fun GesturesScreen(
+    app: AppState,
+    onTest: () -> Unit,
+    protectionSettings: ProtectionSettings = ProtectionSettings(),
+    runtimeState: ProtectionRuntimeState = ProtectionRuntimeState(),
+    onUpdateSettings: ((ProtectionSettings) -> ProtectionSettings) -> Unit = {},
+) {
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        // Dù được cấp hay không, cập nhật cấu hình bảo vệ nền an toàn
+        onUpdateSettings { it.copy(alwaysOnProtectionEnabled = true) }
+    }
 
     GradientScreen {
         VSpace(24)
-        ScreenTitle("CỬ CHỈ", "Cách kích hoạt SOS", "Chọn thao tác phù hợp với bạn")
+        ScreenTitle("CỬ CHỈ", "Cách kích hoạt SOS", "Chọn thao tác phù hợp và chống kích hoạt nhầm")
         VSpace(16)
 
-        // TODO: lưu các lựa chọn này (DataStore) và bật/tắt foreground service tương ứng
+        // Trạng thái dịch vụ bảo vệ nền (cảm biến lắc & nút SOS thông báo)
+        SosCard(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text("Bảo vệ cử chỉ ở chế độ nền", color = SosColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (runtimeState.isServiceRunning) {
+                            "Đang trực · Lắc 3 lần & nút SOS nhanh trên thông báo"
+                        } else {
+                            "Bật để dùng lắc 3 lần khi tắt/khóa màn hình"
+                        },
+                        color = SosColors.Muted,
+                        fontSize = 13.sp,
+                    )
+                }
+                SosSwitch(protectionSettings.alwaysOnProtectionEnabled) { enable ->
+                    if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        onUpdateSettings { it.copy(alwaysOnProtectionEnabled = enable) }
+                    }
+                }
+            }
+            if (runtimeState.isServiceRunning && runtimeState.recentShakeCount > 0) {
+                VSpace(8)
+                StatusChip(
+                    text = "Phát hiện lắc: ${runtimeState.recentShakeCount}/3 lần",
+                    fg = SosColors.Orange,
+                    bg = SosColors.OrangeSoft,
+                )
+            }
+            if (!runtimeState.hasAccelerometer) {
+                VSpace(8)
+                Text(
+                    "Thiết bị không có cảm biến gia tốc. Hãy dùng nút SOS nhanh trên thông báo.",
+                    color = SosColors.Orange,
+                    fontSize = 13.sp,
+                )
+            }
+            if (runtimeState.statusNotice != null) {
+                VSpace(8)
+                Text(runtimeState.statusNotice, color = SosColors.Muted, fontSize = 13.sp)
+            }
+        }
+
+        VSpace(14)
         SettingsGroup {
             SettingRow(Icons.Outlined.RadioButtonUnchecked, "Nhấn giữ nút SOS", "Trong ứng dụng, giữ 2 giây") {
-                SosSwitch(holdOn) { holdOn = it }
+                SosSwitch(protectionSettings.holdSosEnabled) { enabled ->
+                    onUpdateSettings { it.copy(holdSosEnabled = enabled) }
+                }
             }
-            SettingRow(Icons.Filled.SwapHoriz, "Lắc điện thoại 3 lần", "Hoạt động khi khóa màn hình") {
-                SosSwitch(shakeOn) { shakeOn = it }
+            SettingRow(
+                Icons.Filled.SwapHoriz,
+                "Lắc điện thoại 3 lần",
+                "Lọc trọng lực & chống kích hoạt nhầm",
+            ) {
+                SosSwitch(protectionSettings.shakeToSosEnabled) { enabled ->
+                    onUpdateSettings { it.copy(shakeToSosEnabled = enabled) }
+                }
             }
-            SettingRow(Icons.Filled.PowerSettingsNew, "Nhấn nút nguồn 5 lần", "Tùy thiết bị Android", showDivider = false) {
-                SosSwitch(powerOn) { powerOn = it }
+            SettingRow(
+                Icons.Filled.NotificationsActive,
+                "Nút SOS nhanh trên thông báo",
+                "Thay thế ổn định cho nút nguồn trên mọi máy",
+            ) {
+                SosSwitch(protectionSettings.quickNotificationSosEnabled) { enabled ->
+                    onUpdateSettings { it.copy(quickNotificationSosEnabled = enabled) }
+                }
+            }
+            SettingRow(
+                Icons.Filled.PowerSettingsNew,
+                "Nhấn nút nguồn 5 lần (thử nghiệm)",
+                "Android 12+ ưu tiên SOS hệ thống; không đảm bảo mọi máy",
+                showDivider = false,
+            ) {
+                SosSwitch(protectionSettings.powerButtonBestEffortEnabled) { enabled ->
+                    onUpdateSettings { it.copy(powerButtonBestEffortEnabled = enabled) }
+                }
+            }
+        }
+
+        if (protectionSettings.shakeToSosEnabled) {
+            VSpace(14)
+            SosCard(Modifier.fillMaxWidth()) {
+                Text("Độ nhạy phát hiện lắc", color = SosColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    protectionSettings.shakeSensitivity.description,
+                    color = SosColors.Muted,
+                    fontSize = 13.sp,
+                )
+                VSpace(10)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShakeSensitivity.values().forEach { level ->
+                        DurationOption(
+                            label = when (level) {
+                                ShakeSensitivity.LOW -> "Thấp"
+                                ShakeSensitivity.MEDIUM -> "Chuẩn"
+                                ShakeSensitivity.HIGH -> "Nhạy"
+                            },
+                            selected = protectionSettings.shakeSensitivity == level,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            onUpdateSettings { it.copy(shakeSensitivity = level) }
+                        }
+                    }
+                }
             }
         }
 
@@ -110,9 +239,12 @@ fun GesturesScreen(app: AppState, onTest: () -> Unit) {
                 listOf(3, 5, 10).forEach { seconds ->
                     DurationOption(
                         label = "$seconds giây",
-                        selected = app.countdownSeconds == seconds,
+                        selected = protectionSettings.countdownSeconds == seconds,
                         modifier = Modifier.weight(1f),
-                    ) { app.countdownSeconds = seconds }
+                    ) {
+                        app.countdownSeconds = seconds
+                        onUpdateSettings { it.copy(countdownSeconds = seconds) }
+                    }
                 }
             }
         }
@@ -443,18 +575,62 @@ private fun EmergencyNumber(name: String, number: String, modifier: Modifier, on
 // =====================================================================
 
 @Composable
-fun SettingsScreen() {
-    var alwaysOn by remember { mutableStateOf(true) }
-    var precise by remember { mutableStateOf(true) }
-    var record by remember { mutableStateOf(true) }
-    var saver by remember { mutableStateOf(false) }
+fun SettingsScreen(
+    protectionSettings: ProtectionSettings = ProtectionSettings(),
+    pinState: PinConfigState = PinConfigState(),
+    scoreBreakdown: ProtectionScoreBreakdown = ProtectionScoreBreakdown(70, "Mức bảo vệ khá tốt", emptyList()),
+    audioState: AudioEvidenceUiState = AudioEvidenceUiState(),
+    hasRecordAudioPermission: Boolean = false,
+    onUpdateSettings: ((ProtectionSettings) -> ProtectionSettings) -> Unit = {},
+    onOpenPinSetup: () -> Unit = {},
+    onOpenDisguiseMode: () -> Unit = {},
+    onDeleteAudioEvidence: (String) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findHostActivity() }
+
+    var showAudioConsentDialog by remember { mutableStateOf(false) }
+    var audioPermissionDeniedPermanently by remember { mutableStateOf(false) }
+    var audioPermissionMessage by remember { mutableStateOf<String?>(null) }
+    var showTestMessageDialog by remember { mutableStateOf(false) }
+    var showDisguiseConfirmDialog by remember { mutableStateOf(false) }
+    var showEvidenceListDialog by remember { mutableStateOf(false) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            audioPermissionDeniedPermanently = false
+            audioPermissionMessage = "Đã cấp quyền Micro. Ghi âm bằng chứng sẽ chỉ chạy khi SOS kích hoạt."
+            onUpdateSettings {
+                it.copy(recordAudioEnabled = true, audioConsentGranted = true)
+            }
+        } else {
+            val canShowRationale = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECORD_AUDIO)
+            } ?: true
+            audioPermissionDeniedPermanently = !canShowRationale
+            audioPermissionMessage = if (audioPermissionDeniedPermanently) {
+                "Quyền Micro đang bị từ chối vĩnh viễn. Mở Cài đặt ứng dụng để cấp quyền nếu muốn dùng ghi âm."
+            } else {
+                "Bạn đã từ chối quyền Micro — ứng dụng sẽ bỏ qua ghi âm nhưng vẫn gửi SOS bình thường."
+            }
+            onUpdateSettings { it.copy(recordAudioEnabled = false) }
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        onUpdateSettings { it.copy(alwaysOnProtectionEnabled = true) }
+    }
 
     GradientScreen {
         VSpace(24)
         ScreenTitle("TÙY CHỌN BẢO VỆ", "Cài đặt an toàn")
         VSpace(16)
 
-        // Điểm bảo vệ (hiện là số cố định; sau này tính theo số tính năng đã bật)
+        // Điểm bảo vệ tính động theo cấu hình & quyền thật (SD14)
         val scoreShape = RoundedCornerShape(24.dp)
         Row(
             modifier = Modifier
@@ -473,44 +649,250 @@ fun SettingsScreen() {
             }
             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                 Text("Điểm bảo vệ", color = SosColors.Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("Cấu hình rất tốt", color = SosColors.Muted, fontSize = 14.sp)
+                Text(scoreBreakdown.ratingLabel, color = SosColors.Muted, fontSize = 14.sp)
+                scoreBreakdown.suggestions.firstOrNull()?.let { hint ->
+                    Text("Gợi ý: $hint", color = SosColors.Navy, fontSize = 12.sp)
+                }
             }
-            Text("96", color = SosColors.Green, fontSize = 48.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                text = "${scoreBreakdown.score}",
+                color = if (scoreBreakdown.score >= 60) SosColors.Green else SosColors.Orange,
+                fontSize = 44.sp,
+                fontWeight = FontWeight.ExtraBold,
+            )
         }
 
         VSpace(20)
         SectionLabel("BẢO VỆ CỐT LÕI")
         VSpace(8)
         SettingsGroup {
-            SettingRow(Icons.Outlined.Security, "Bảo vệ luôn bật", "Theo dõi cử chỉ ở chế độ nền") {
-                SosSwitch(alwaysOn) { alwaysOn = it }
+            SettingRow(Icons.Outlined.Security, "Bảo vệ luôn bật", "Theo dõi cử chỉ lắc & nút SOS thông báo") {
+                SosSwitch(protectionSettings.alwaysOnProtectionEnabled) { enable ->
+                    if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        onUpdateSettings { it.copy(alwaysOnProtectionEnabled = enable) }
+                    }
+                }
             }
-            SettingRow(Icons.Outlined.GpsFixed, "Vị trí chính xác", "Dùng GPS khi khẩn cấp") {
-                SosSwitch(precise) { precise = it }
+            SettingRow(Icons.Outlined.GpsFixed, "Vị trí chính xác", "Ưu tiên GPS chính xác khi khẩn cấp") {
+                SosSwitch(protectionSettings.preciseGpsPreferred) { enabled ->
+                    onUpdateSettings { it.copy(preciseGpsPreferred = enabled) }
+                }
             }
-            SettingRow(Icons.Outlined.Mic, "Ghi âm bằng chứng", "Ghi âm môi trường, mã hóa") {
-                SosSwitch(record) { record = it }
+            SettingRow(
+                Icons.Outlined.Mic,
+                "Ghi âm bằng chứng",
+                if (protectionSettings.recordAudioEnabled && hasRecordAudioPermission) {
+                    "Đã bật · Thông báo công khai & mã hóa Keystore (${audioState.records.size} tệp)"
+                } else {
+                    "Chỉ ghi khi có quyền Micro và đang trong phiên SOS"
+                },
+                onClick = if (audioState.records.isNotEmpty()) {
+                    { showEvidenceListDialog = true }
+                } else {
+                    null
+                },
+            ) {
+                SosSwitch(protectionSettings.recordAudioEnabled && hasRecordAudioPermission) { wantEnable ->
+                    audioPermissionMessage = null
+                    if (wantEnable) {
+                        showAudioConsentDialog = true
+                    } else {
+                        onUpdateSettings { it.copy(recordAudioEnabled = false) }
+                    }
+                }
             }
-            SettingRow(Icons.Outlined.BatteryFull, "Tiết kiệm pin", "Giảm theo dõi khi pin dưới 15%", showDivider = false) {
-                SosSwitch(saver) { saver = it }
+            SettingRow(
+                Icons.Outlined.BatteryFull,
+                "Tiết kiệm pin",
+                "Giảm tần số cảm biến khi pin dưới 15%",
+                showDivider = false,
+            ) {
+                SosSwitch(protectionSettings.batterySaverEnabled) { enabled ->
+                    onUpdateSettings { it.copy(batterySaverEnabled = enabled) }
+                }
+            }
+        }
+
+        if (audioPermissionMessage != null) {
+            VSpace(10)
+            SosCard(Modifier.fillMaxWidth()) {
+                Text(audioPermissionMessage ?: "", color = SosColors.Orange, fontSize = 13.sp)
+                if (audioPermissionDeniedPermanently) {
+                    VSpace(8)
+                    OutlineButton(
+                        text = "Mở Cài đặt cấp quyền Micro",
+                        onClick = { context.openAppDetailsSettings() },
+                        borderColor = SosColors.Orange,
+                        textColor = SosColors.Orange,
+                        height = 42.dp,
+                    )
+                }
             }
         }
 
         VSpace(20)
         SectionLabel("BẢO MẬT")
         VSpace(8)
-        // TODO: mỗi dòng mở một màn hình riêng (PIN, kiểm tra gửi tin, giao diện ngụy trang)
         SettingsGroup {
-            SettingRow(Icons.Outlined.Lock, "PIN an toàn và PIN ép buộc", "Đã cài đặt cả hai", onClick = {}) {
+            SettingRow(
+                Icons.Outlined.Lock,
+                "PIN an toàn và PIN ép buộc",
+                pinState.statusSummary,
+                onClick = onOpenPinSetup,
+            ) {
                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = SosColors.Muted)
             }
-            SettingRow(Icons.Outlined.Sms, "Kiểm tra gửi tin", "Thử SMS và thông báo đẩy", onClick = {}) {
+            SettingRow(
+                Icons.Outlined.Sms,
+                "Kiểm tra gửi tin",
+                "Thử kênh SMS & thông báo (không gửi số khẩn cấp thật)",
+                onClick = { showTestMessageDialog = true },
+            ) {
                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = SosColors.Muted)
             }
-            SettingRow(Icons.Outlined.PhoneAndroid, "Giao diện ngụy trang", "Máy tính khoa học", showDivider = false, onClick = {}) {
+            SettingRow(
+                Icons.Outlined.PhoneAndroid,
+                "Giao diện ngụy trang",
+                "Máy tính khoa học (có lối thoát an toàn, minh bạch)",
+                showDivider = false,
+                onClick = { showDisguiseConfirmDialog = true },
+            ) {
                 Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = SosColors.Muted)
             }
         }
         VSpace(24)
     }
+
+    if (showAudioConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showAudioConsentDialog = false },
+            title = { Text("Đồng ý ghi âm bằng chứng (SD20)", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "• Ứng dụng CHỈ ghi âm khi sự kiện SOS thật đang hoạt động.\n" +
+                        "• Luôn hiển thị thông báo cố định “Đang ghi âm bằng chứng” kèm nút dừng ngay.\n" +
+                        "• Tệp âm thanh được mã hóa AES-256-GCM bằng Android Keystore và xóa ngay bản gốc chưa mã hóa.\n" +
+                        "• Bạn có thể tắt hoặc xóa bản ghi bất kỳ lúc nào.",
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAudioConsentDialog = false
+                        if (hasRecordAudioPermission) {
+                            onUpdateSettings { it.copy(recordAudioEnabled = true, audioConsentGranted = true) }
+                        } else {
+                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                ) {
+                    Text("Đồng ý & cấp quyền Micro", color = SosColors.Navy, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAudioConsentDialog = false }) {
+                    Text("Để sau", color = SosColors.Muted)
+                }
+            },
+        )
+    }
+
+    if (showDisguiseConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisguiseConfirmDialog = false },
+            title = { Text("Mở giao diện máy tính ngụy trang?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Màn hình sẽ chuyển tạm sang giao diện Máy tính khoa học để bảo vệ quyền riêng tư.\n\n" +
+                        "• Ưu tiên an toàn & minh bạch: ứng dụng KHÔNG ẩn biểu tượng khỏi màn hình chính.\n" +
+                        "• Cách quay lại: nhập PIN an toàn rồi bấm “=”, hoặc bấm nút “Thoát ngụy trang” ở góc trên phải.",
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDisguiseConfirmDialog = false
+                        onUpdateSettings { it.copy(disguiseModeEnabled = true) }
+                        onOpenDisguiseMode()
+                    },
+                ) {
+                    Text("Mở máy tính", color = SosColors.Navy, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisguiseConfirmDialog = false }) {
+                    Text("Hủy", color = SosColors.Muted)
+                }
+            },
+        )
+    }
+
+    if (showTestMessageDialog) {
+        AlertDialog(
+            onDismissRequest = { showTestMessageDialog = false },
+            title = { Text("Kiểm tra gửi tin (SD17)", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Để kiểm tra an toàn mà không gửi cảnh báo tới số khẩn cấp thật (113/114/115), hãy bật “Chế độ thử nghiệm” ở Trang chủ hoặc bấm “Thử nghiệm kích hoạt” trong tab Cử chỉ.",
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showTestMessageDialog = false }) {
+                    Text("Đã hiểu", color = SosColors.Navy, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+
+    if (showEvidenceListDialog) {
+        AlertDialog(
+            onDismissRequest = { showEvidenceListDialog = false },
+            title = { Text("Bằng chứng ghi âm đã mã hóa (${audioState.records.size})", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (audioState.records.isEmpty()) {
+                        Text("Chưa có tệp ghi âm nào.", color = SosColors.Muted, fontSize = 14.sp)
+                    } else {
+                        audioState.records.forEachIndexed { idx, rec ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${rec.id} · ${rec.durationSeconds}s (AES-GCM)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text("${rec.encryptedSizeBytes} bytes · ${rec.createdAtIso}", color = SosColors.Muted, fontSize = 12.sp)
+                                }
+                                Text(
+                                    "Xóa",
+                                    color = SosColors.RedText,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { onDeleteAudioEvidence(rec.id) },
+                                )
+                            }
+                            if (idx < audioState.records.lastIndex) {
+                                HorizontalDivider(color = SosColors.CardBorder)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEvidenceListDialog = false }) {
+                    Text("Đóng", color = SosColors.Navy, fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
