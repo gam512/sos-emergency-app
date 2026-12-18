@@ -76,7 +76,6 @@
             android:name=".location.SosLocationService"
             android:exported="false"
             android:foregroundServiceType="location" />
-
         <service
             android:name=".sensor.SosProtectionService"
             android:exported="false"
@@ -85,12 +84,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="emergency_gesture_monitoring" />
         </service>
-
         <service
             android:name=".audio.SosAudioEvidenceService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
-
         <service
             android:name=".messaging.SosFirebaseMessagingService"
             android:exported="false">
@@ -102,6 +99,18 @@
         <receiver
             android:name=".messaging.SmsStatusReceiver"
             android:exported="false" />
+
+        <activity
+            android:name=".MapsActivity"
+            android:exported="true"
+            android:label="@string/title_activity_maps"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

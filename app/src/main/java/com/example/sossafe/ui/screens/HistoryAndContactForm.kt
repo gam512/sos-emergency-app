@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.sossafe.AppState
 import com.example.sossafe.Contact
 import com.example.sossafe.MockData
 import com.example.sossafe.SosRecord
@@ -52,6 +51,9 @@ import com.example.sossafe.ui.components.VSpace
 import com.example.sossafe.ui.components.openMap
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 // =====================================================================
 // LỊCH SỬ SOS
@@ -182,13 +184,25 @@ private fun HistoryCard(
 // =====================================================================
 
 @Composable
-fun AddContactScreen(app: AppState, onClose: () -> Unit) {
+fun AddContactScreen(
+    onSave: suspend (Contact, Boolean) -> String?,
+    onClose: () -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var relation by remember { mutableStateOf("") }
     var isDefault by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    var isSaving by remember {
+        mutableStateOf(false)
+    }
+
+    var savedWithWarning by remember {
+        mutableStateOf(false)
+    }
 
     Column(
         Modifier
@@ -230,21 +244,62 @@ fun AddContactScreen(app: AppState, onClose: () -> Unit) {
             }
 
             VSpace(8)
-            PrimaryButton("Lưu liên hệ", {
-                if (name.isBlank() || phone.isBlank()) {
-                    error = "Vui lòng nhập họ tên và số điện thoại"
-                } else {
-                    // TODO: gọi API POST /contacts rồi mới thêm vào danh sách
-                    val priority = if (isDefault) 1 else app.contacts.size + 1
-                    if (isDefault) {
-                        for (i in app.contacts.indices) {
-                            app.contacts[i] = app.contacts[i].copy(priority = app.contacts[i].priority + 1)
+            PrimaryButton(
+                text = when {
+                    isSaving -> "Đang lưu..."
+                    savedWithWarning -> "Đóng"
+                    else -> "Lưu liên hệ"
+                },
+                onClick = saveClick@{
+
+                    if (isSaving) return@saveClick
+
+                    if (savedWithWarning) {
+                        onClose()
+                        return@saveClick
+                    }
+
+                    if (name.isBlank() || phone.isBlank()) {
+                        error = "Vui lòng nhập tên và số điện thoại"
+                        return@saveClick
+                    }
+
+                    error = null
+                    isSaving = true
+
+                    scope.launch {
+                        try {
+
+                            val result = onSave(
+                                Contact(
+                                    name = name.trim(),
+                                    phone = phone.trim(),
+                                    priority = 0,
+                                    email = email.trim(),
+                                    relation = relation.trim()
+                                ),
+                                isDefault
+                            )
+
+                            if (result == null) {
+                                onClose()
+                            } else {
+                                error = result
+
+                                savedWithWarning = result ==
+                                        "Đã lưu trên thiết bị nhưng chưa đồng bộ máy chủ"
+                            }
+
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = "Không thể hoàn tất lưu liên hệ"
+                        } finally {
+                            isSaving = false
                         }
                     }
-                    app.contacts.add(Contact(name.trim(), phone.trim(), priority, email.trim(), relation.trim()))
-                    onClose()
                 }
-            })
+            )
             OutlineButton("Bỏ qua", onClose)
         }
     }

@@ -92,6 +92,13 @@ import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.example.sossafe.data.remote.UserProfileDto
+import com.example.sossafe.Contact
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 // =====================================================================
 // CỬ CHỈ
@@ -478,10 +485,41 @@ private fun StatCard(value: String, label: String, modifier: Modifier) {
 // =====================================================================
 
 @Composable
-fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
+fun ContactsScreen(
+    app: AppState,
+    onAdd: () -> Unit,
+    onUpdate: suspend (Contact) -> String?,
+    onDelete: suspend (String) -> String?,
+    onMakeDefault: suspend (String) -> String?
+) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var dialWarning by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    var editingContact by remember {
+        mutableStateOf<Contact?>(null)
+    }
+
+    var deletingContact by remember {
+        mutableStateOf<Contact?>(null)
+    }
+    var priorityContact by remember {
+        mutableStateOf<Contact?>(null)
+    }
+
+    var editName by remember { mutableStateOf("") }
+    var editPhone by remember { mutableStateOf("") }
+    var editEmail by remember { mutableStateOf("") }
+    var editRelation by remember { mutableStateOf("") }
+
+    var isProcessing by remember {
+        mutableStateOf(false)
+    }
+
+    var contactError by remember {
+        mutableStateOf<String?>(null)
+    }
 
     GradientScreen {
         VSpace(24)
@@ -524,6 +562,52 @@ fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
                             },
                         )
                     }
+                    VSpace(8)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+
+                        TextButton(
+                            enabled = !isProcessing,
+                            onClick = {
+                                contactError = null
+                                priorityContact = contact
+                            }
+                        ) {
+                            Text(
+                                "Đặt ưu tiên",
+                                color = SosColors.Navy
+                            )
+                        }
+
+                        TextButton(
+                            enabled = !isProcessing,
+                            onClick = {
+                                contactError = null
+
+                                editName = contact.name
+                                editPhone = contact.phone
+                                editEmail = contact.email
+                                editRelation = contact.relation
+
+                                editingContact = contact
+                            }
+                        ) {
+                            Text("Sửa", color = SosColors.Navy)
+                        }
+
+                        TextButton(
+                            enabled = !isProcessing,
+                            onClick = {
+                                contactError = null
+                                deletingContact = contact
+                            }
+                        ) {
+                            Text("Xóa", color = SosColors.RedText)
+                        }
+                    }
                 }
                 VSpace(12)
             }
@@ -551,6 +635,290 @@ fun ContactsScreen(app: AppState, onAdd: () -> Unit) {
         PrimaryButton("+ Thêm liên hệ", onAdd)
         VSpace(24)
     }
+    editingContact?.let { contact ->
+
+        AlertDialog(
+
+            onDismissRequest = {
+                if (!isProcessing) {
+                    editingContact = null
+                }
+            },
+
+            title = {
+                Text("Sửa liên hệ")
+            },
+
+            text = {
+                Column {
+
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Họ và tên") },
+                        enabled = !isProcessing,
+                        singleLine = true
+                    )
+
+                    VSpace(8)
+
+                    OutlinedTextField(
+                        value = editPhone,
+                        onValueChange = { editPhone = it },
+                        label = { Text("Số điện thoại") },
+                        enabled = !isProcessing,
+                        singleLine = true
+                    )
+
+                    VSpace(8)
+
+                    OutlinedTextField(
+                        value = editEmail,
+                        onValueChange = { editEmail = it },
+                        label = { Text("Email") },
+                        enabled = !isProcessing,
+                        singleLine = true
+                    )
+
+                    VSpace(8)
+
+                    OutlinedTextField(
+                        value = editRelation,
+                        onValueChange = { editRelation = it },
+                        label = { Text("Mối quan hệ") },
+                        enabled = !isProcessing,
+                        singleLine = true
+                    )
+
+                    contactError?.let {
+                        VSpace(8)
+                        Text(it, color = SosColors.RedText)
+                    }
+                }
+            },
+
+            confirmButton = {
+                TextButton(
+                    enabled = !isProcessing,
+                    onClick = {
+
+                        if (editName.isBlank() ||
+                            editPhone.isBlank()
+                        ) {
+                            contactError =
+                                "Vui lòng nhập tên và số điện thoại"
+                        } else {
+
+                            isProcessing = true
+                            contactError = null
+
+                            scope.launch {
+                                try {
+                                    val result = onUpdate(
+                                        contact.copy(
+                                            name = editName.trim(),
+                                            phone = editPhone.trim(),
+                                            email = editEmail.trim(),
+                                            relation = editRelation.trim()
+                                        )
+                                    )
+
+                                    if (result == null) {
+                                        editingContact = null
+                                    } else {
+                                        contactError = result
+                                    }
+
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    contactError =
+                                        "Không thể cập nhật liên hệ"
+                                } finally {
+                                    isProcessing = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        if (isProcessing) "Đang lưu..."
+                        else "Lưu"
+                    )
+                }
+            },
+
+            dismissButton = {
+                TextButton(
+                    enabled = !isProcessing,
+                    onClick = {
+                        editingContact = null
+                    }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+    deletingContact?.let { contact ->
+
+        AlertDialog(
+
+            onDismissRequest = {
+                if (!isProcessing) {
+                    deletingContact = null
+                }
+            },
+
+            title = {
+                Text("Xóa liên hệ")
+            },
+
+            text = {
+                Column {
+                    Text(
+                        "Bạn có chắc muốn xóa ${contact.name}?"
+                    )
+
+                    contactError?.let {
+                        VSpace(8)
+                        Text(it, color = SosColors.RedText)
+                    }
+                }
+            },
+
+            confirmButton = {
+                TextButton(
+                    enabled = !isProcessing,
+                    onClick = {
+
+                        isProcessing = true
+                        contactError = null
+
+                        scope.launch {
+                            try {
+
+                                val result = onDelete(contact.id)
+
+                                if (result == null) {
+                                    deletingContact = null
+                                } else {
+                                    contactError = result
+                                }
+
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                contactError =
+                                    "Không thể xóa liên hệ"
+                            } finally {
+                                isProcessing = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        if (isProcessing) "Đang xóa..."
+                        else "Xóa",
+                        color = SosColors.RedText
+                    )
+                }
+            },
+
+            dismissButton = {
+                TextButton(
+                    enabled = !isProcessing,
+                    onClick = {
+                        deletingContact = null
+                    }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+    priorityContact?.let { contact ->
+
+        AlertDialog(
+
+            onDismissRequest = {
+                if (!isProcessing) {
+                    priorityContact = null
+                }
+            },
+
+            title = {
+                Text("Đặt liên hệ ưu tiên")
+            },
+
+            text = {
+                Column {
+
+                    Text(
+                        "Đặt ${contact.name} làm liên hệ ưu tiên số 1?"
+                    )
+
+                    contactError?.let {
+                        VSpace(8)
+                        Text(
+                            it,
+                            color = SosColors.RedText
+                        )
+                    }
+                }
+            },
+
+            confirmButton = {
+
+                TextButton(
+                    enabled = !isProcessing,
+                    onClick = {
+
+                        isProcessing = true
+                        contactError = null
+
+                        scope.launch {
+                            try {
+
+                                val result =
+                                    onMakeDefault(contact.id)
+
+                                if (result == null) {
+                                    priorityContact = null
+                                } else {
+                                    contactError = result
+                                }
+
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                contactError =
+                                    "Không thể thay đổi ưu tiên"
+                            } finally {
+                                isProcessing = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        if (isProcessing) "Đang xử lý..."
+                        else "Xác nhận"
+                    )
+                }
+            },
+
+            dismissButton = {
+                TextButton(
+                    enabled = !isProcessing,
+                    onClick = {
+                        priorityContact = null
+                    }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -576,6 +944,12 @@ private fun EmergencyNumber(name: String, number: String, modifier: Modifier, on
 
 @Composable
 fun SettingsScreen(
+    onLogout: () -> Unit = {},
+    onUpdateProfile: suspend (String, String) -> String? =
+        { _, _ -> "Chưa kết nối API" },
+    profile: UserProfileDto? = null,
+    profileLoading: Boolean = false,
+    profileError: String? = null,
     protectionSettings: ProtectionSettings = ProtectionSettings(),
     pinState: PinConfigState = PinConfigState(),
     scoreBreakdown: ProtectionScoreBreakdown = ProtectionScoreBreakdown(70, "Mức bảo vệ khá tốt", emptyList()),
@@ -590,6 +964,14 @@ fun SettingsScreen(
     val activity = remember(context) { context.findHostActivity() }
 
     var showAudioConsentDialog by remember { mutableStateOf(false) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
+    val profileScope = rememberCoroutineScope()
+
+    var showEditProfileDialog by remember { mutableStateOf(false) }
+    var editFullName by remember { mutableStateOf("") }
+    var editPhone by remember { mutableStateOf("") }
+    var editProfileError by remember { mutableStateOf<String?>(null) }
+    var isSavingProfile by remember { mutableStateOf(false) }
     var audioPermissionDeniedPermanently by remember { mutableStateOf(false) }
     var audioPermissionMessage by remember { mutableStateOf<String?>(null) }
     var showTestMessageDialog by remember { mutableStateOf(false) }
@@ -629,6 +1011,88 @@ fun SettingsScreen(
         VSpace(24)
         ScreenTitle("TÙY CHỌN BẢO VỆ", "Cài đặt an toàn")
         VSpace(16)
+
+        SectionLabel("TÀI KHOẢN")
+        VSpace(8)
+
+        SosCard(Modifier.fillMaxWidth()) {
+            when {
+                profileLoading -> {
+                    Text(
+                        "Đang tải thông tin tài khoản...",
+                        color = SosColors.Muted
+                    )
+                }
+
+                profile != null -> {
+                    Text(
+                        profile.fullName,
+                        color = SosColors.Ink,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    VSpace(6)
+
+                    Text(
+                        "Email: ${profile.email}",
+                        color = SosColors.Muted,
+                        fontSize = 15.sp
+                    )
+
+                    VSpace(6)
+
+                    Text(
+                        "Số điện thoại: ${
+                            profile.phone?.takeIf { it.isNotBlank() }
+                                ?: "Chưa cập nhật"
+                        }",
+                        color = SosColors.Muted,
+                        fontSize = 15.sp
+                    )
+
+                    VSpace(6)
+
+                    Text(
+                        "Mã tài khoản: ${profile.id}",
+                        color = SosColors.Muted,
+                        fontSize = 14.sp
+                    )
+
+                    VSpace(16)
+                    PrimaryButton(
+                        "Chỉnh sửa hồ sơ",
+                        {
+                            editFullName = profile.fullName
+                            editPhone = profile.phone.orEmpty()
+                            editProfileError = null
+                            showEditProfileDialog = true
+                        }
+                    )
+
+                    VSpace(8)
+
+                    OutlineButton(
+                        text = "Đăng xuất",
+                        onClick = {
+                            showLogoutDialog = true
+                        },
+                        borderColor = SosColors.RedText,
+                        textColor = SosColors.RedText
+                    )
+                }
+
+                else -> {
+                    Text(
+                        profileError ?: "Chưa có thông tin tài khoản",
+                        color = SosColors.Muted
+                    )
+                }
+            }
+        }
+
+        VSpace(20)
+
 
         // Điểm bảo vệ tính động theo cấu hình & quyền thật (SD14)
         val scoreShape = RoundedCornerShape(24.dp)
@@ -763,6 +1227,155 @@ fun SettingsScreen(
             }
         }
         VSpace(24)
+    }
+
+    if (showEditProfileDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isSavingProfile) {
+                    showEditProfileDialog = false
+                }
+            },
+            title = {
+                Text("Chỉnh sửa hồ sơ")
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = editFullName,
+                        onValueChange = {
+                            editFullName = it
+                            editProfileError = null
+                        },
+                        label = { Text("Họ và tên") },
+                        singleLine = true,
+                        enabled = !isSavingProfile,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = profile?.email.orEmpty(),
+                        onValueChange = {},
+                        label = { Text("Email") },
+                        readOnly = true,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = editPhone,
+                        onValueChange = {
+                            editPhone = it
+                            editProfileError = null
+                        },
+                        label = { Text("Số điện thoại") },
+                        singleLine = true,
+                        enabled = !isSavingProfile,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    editProfileError?.let {
+                        Text(
+                            it,
+                            color = SosColors.RedText,
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isSavingProfile,
+                    onClick = {
+                        val name = editFullName.trim()
+                        val phone = editPhone.trim()
+
+                        if (name.isBlank()) {
+                            editProfileError = "Vui lòng nhập họ tên"
+                        } else if (
+                            phone.isNotEmpty() &&
+                            !phone.matches(Regex("^\\+?[0-9]{9,15}$"))
+                        ) {
+                            editProfileError = "Số điện thoại không hợp lệ"
+                        } else {
+                            isSavingProfile = true
+                            editProfileError = null
+
+                            profileScope.launch {
+                                try {
+                                    val error = onUpdateProfile(name, phone)
+
+                                    if (error == null) {
+                                        showEditProfileDialog = false
+                                    } else {
+                                        editProfileError = error
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    editProfileError = "Không thể lưu thông tin"
+                                } finally {
+                                    isSavingProfile = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        if (isSavingProfile) "Đang lưu..."
+                        else "Lưu thay đổi"
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isSavingProfile,
+                    onClick = {
+                        showEditProfileDialog = false
+                    }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showLogoutDialog = false
+            },
+            title = {
+                Text("Đăng xuất")
+            },
+            text = {
+                Text("Bạn có chắc chắn muốn đăng xuất không?")
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                        onLogout()
+                    }
+                ) {
+                    Text(
+                        "Đăng xuất",
+                        color = SosColors.RedText
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        showLogoutDialog = false
+                    }
+                ) {
+                    Text("Hủy")
+                }
+            }
+        )
     }
 
     if (showAudioConsentDialog) {

@@ -49,6 +49,16 @@ import com.example.sossafe.ui.components.SosCard
 import com.example.sossafe.ui.components.VSpace
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.sossafe.data.remote.AuthApiService
+import com.example.sossafe.data.remote.RegisterRequestDto
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.example.sossafe.data.remote.LoginRequestDto
+import com.example.sossafe.core.contract.AuthTokenProvider
+import com.example.sossafe.core.contract.AuthTokens
+import com.example.sossafe.data.remote.ForgotPasswordRequestDto
+import com.example.sossafe.data.remote.ResetPasswordRequestDto
 
 // ---------- Khung chung cho Đăng nhập / Đăng ký ----------
 
@@ -121,61 +131,277 @@ private fun BottomLink(prefix: String, action: String, onClick: () -> Unit) {
 
 // ---------- Đăng nhập ----------
 
+
 @Composable
-fun LoginScreen(onLogin: () -> Unit, onGoRegister: () -> Unit) {
+fun LoginScreen(
+    authApiService: AuthApiService,
+    authTokenProvider: AuthTokenProvider,
+    onLogin: () -> Unit,
+    onGoRegister: () -> Unit,
+    onGoForgotPassword: () -> Unit = {}
+) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
 
-    AuthScaffold(subtitle = "Chào mừng trở lại – bạn không đơn độc", title = "Đăng nhập") {
-        LabeledField("Email", email, { email = it }, "ban@email.com", keyboardType = KeyboardType.Email)
-        LabeledField("Mật khẩu", password, { password = it }, "Nhập mật khẩu", password = true)
+    val scope = rememberCoroutineScope()
+
+    AuthScaffold(
+        subtitle = "Chào mừng trở lại – bạn không đơn độc",
+        title = "Đăng nhập"
+    ) {
+        LabeledField(
+            "Email",
+            email,
+            { email = it },
+            "ban@email.com",
+            keyboardType = KeyboardType.Email
+        )
+
+        LabeledField(
+            "Mật khẩu",
+            password,
+            { password = it },
+            "Nhập mật khẩu",
+            password = true
+        )
+
         Text(
             "Quên mật khẩu?",
             color = SosColors.Navy,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
                 .align(Alignment.End)
-                .clickable { /* TODO: màn hình khôi phục mật khẩu */ },
+                .clickable {
+                    if (!isLoading) {
+                        onGoForgotPassword()
+                    }
+                }
         )
-        // TODO: gọi API POST /login rồi mới chuyển màn hình
-        PrimaryButton("Đăng nhập", onLogin)
+
+        if (error != null) {
+            Text(
+                error ?: "",
+                color = SosColors.RedText,
+                fontSize = 14.sp
+            )
+        }
+
+        PrimaryButton(
+            if (isLoading) "Đang đăng nhập..." else "Đăng nhập",
+            {
+                if (!isLoading) {
+                    error = when {
+                        email.isBlank() ->
+                            "Vui lòng nhập email"
+
+                        !Patterns.EMAIL_ADDRESS
+                            .matcher(email.trim()).matches() ->
+                            "Email không hợp lệ"
+
+                        password.isBlank() ->
+                            "Vui lòng nhập mật khẩu"
+
+                        else -> null
+                    }
+
+                    if (error == null) {
+                        isLoading = true
+
+                        scope.launch {
+                            try {
+                                val response = authApiService.login(
+                                    LoginRequestDto(
+                                        email = email.trim(),
+                                        password = password
+                                    )
+                                )
+
+                                val body = response.body()
+                                val token = body?.token
+
+                                if (
+                                    response.isSuccessful &&
+                                    body?.success == true &&
+                                    !token.isNullOrBlank()
+                                ) {
+                                    authTokenProvider.saveTokens(
+                                        AuthTokens(
+                                            accessToken = token,
+                                            refreshToken = ""
+                                        )
+                                    )
+
+                                    onLogin()
+                                } else {
+                                    error = when (response.code()) {
+                                        400, 401, 403 ->
+                                            "Email hoặc mật khẩu không chính xác"
+
+                                        else -> body?.message
+                                            ?: "Đăng nhập thất bại"
+                                    }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = "Không thể kết nối hoặc xử lý phản hồi từ máy chủ"
+                            } finally {
+                                isLoading = false
+                            }
+                        }
+                    }
+                }
+            }
+        )
+
         OrDivider()
         SocialRow()
-        BottomLink("Chưa có tài khoản? ", "Đăng ký", onGoRegister)
+
+        BottomLink(
+            "Chưa có tài khoản? ",
+            "Đăng ký",
+            onGoRegister
+        )
     }
 }
 
+
 // ---------- Đăng ký ----------
 
+
 @Composable
-fun RegisterScreen(onRegistered: () -> Unit, onGoLogin: () -> Unit) {
+fun RegisterScreen(
+    authApiService: AuthApiService,
+    onRegistered: () -> Unit,
+    onGoLogin: () -> Unit
+) {
+    var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
 
-    AuthScaffold(subtitle = "Tạo vòng tròn an toàn của bạn", title = "Đăng ký") {
-        LabeledField("Email", email, { email = it }, "ban@email.com", keyboardType = KeyboardType.Email)
-        LabeledField("Mật khẩu", password, { password = it }, "Tối thiểu 8 ký tự", password = true)
-        LabeledField("Nhập lại mật khẩu", confirm, { confirm = it }, "Nhập lại mật khẩu", password = true)
+    val scope = rememberCoroutineScope()
+
+    AuthScaffold(
+        subtitle = "Tạo vòng tròn an toàn của bạn",
+        title = "Đăng ký"
+    ) {
+        LabeledField(
+            "Họ và tên",
+            fullName,
+            { fullName = it },
+            "Nhập họ và tên"
+        )
+
+        LabeledField(
+            "Email",
+            email,
+            { email = it },
+            "ban@email.com",
+            keyboardType = KeyboardType.Email
+        )
+
+        LabeledField(
+            "Mật khẩu",
+            password,
+            { password = it },
+            "Tối thiểu 8 ký tự",
+            password = true
+        )
+
+        LabeledField(
+            "Nhập lại mật khẩu",
+            confirm,
+            { confirm = it },
+            "Nhập lại mật khẩu",
+            password = true
+        )
+
         if (error != null) {
-            Text(error ?: "", color = SosColors.RedText, fontSize = 14.sp)
+            Text(
+                error ?: "",
+                color = SosColors.RedText,
+                fontSize = 14.sp
+            )
         }
-        PrimaryButton("Tạo tài khoản", {
-            error = when {
-                !Patterns.EMAIL_ADDRESS.matcher(email).matches() -> "Email không hợp lệ"
-                password.length < 8 -> "Mật khẩu tối thiểu 8 ký tự"
-                password != confirm -> "Mật khẩu nhập lại không khớp"
-                else -> null
+
+        PrimaryButton(
+            if (isLoading) "Đang đăng ký..." else "Tạo tài khoản",
+            {
+                if (!isLoading) {
+                    error = when {
+                        fullName.isBlank() ->
+                            "Vui lòng nhập họ và tên"
+
+                        !Patterns.EMAIL_ADDRESS
+                            .matcher(email.trim()).matches() ->
+                            "Email không hợp lệ"
+
+                        password.length < 8 ->
+                            "Mật khẩu tối thiểu 8 ký tự"
+
+                        password != confirm ->
+                            "Mật khẩu nhập lại không khớp"
+
+                        else -> null
+                    }
+
+                    if (error == null) {
+                        isLoading = true
+
+                        scope.launch {
+                            try {
+                                val response = authApiService.register(
+                                    RegisterRequestDto(
+                                        fullName = fullName.trim(),
+                                        email = email.trim(),
+                                        password = password
+                                    )
+                                )
+
+                                val body = response.body()
+
+                                if (
+                                    response.isSuccessful &&
+                                    body?.success == true
+                                ) {
+                                    onRegistered()
+                                } else {
+                                    error = body?.message
+                                        ?: when (response.code()) {
+                                            409 -> "Email đã tồn tại"
+                                            400 -> "Thông tin đăng ký không hợp lệ"
+                                            else -> "Đăng ký thất bại (${response.code()})"
+                                        }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = "Không thể kết nối hoặc xử lý phản hồi từ máy chủ"
+                            } finally {
+                                isLoading = false
+                            }
+                        }
+                    }
+                }
             }
-            // TODO: gọi API POST /register
-            if (error == null) onRegistered()
-        })
+        )
+
         OrDivider()
         SocialRow()
-        BottomLink("Đã có tài khoản? ", "Đăng nhập", onGoLogin)
+
+        BottomLink(
+            "Đã có tài khoản? ",
+            "Đăng nhập",
+            onGoLogin
+        )
     }
 }
+
 
 // ---------- Xin quyền vị trí và thông báo ----------
 
@@ -238,5 +464,245 @@ fun PermissionScreen(onDone: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
         VSpace(24)
+    }
+}
+
+@Composable
+fun ForgotPasswordScreen(
+    authApiService: AuthApiService,
+    onGoLogin: () -> Unit,
+    onGoResetPassword: () -> Unit
+) {
+    var email by remember { mutableStateOf("") }
+    var error by remember {
+        mutableStateOf<String?>(null)
+    }
+    var success by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+
+    AuthScaffold(
+        subtitle = "Khôi phục quyền truy cập tài khoản",
+        title = "Quên mật khẩu"
+    ) {
+        Text(
+            "Nhập email đã đăng ký tài khoản SOS Safe.",
+            color = SosColors.Muted,
+            fontSize = 16.sp
+        )
+
+        LabeledField(
+            "Email",
+            email,
+            { email = it },
+            "Nhập địa chỉ email",
+            keyboardType = KeyboardType.Email
+        )
+
+        error?.let {
+            Text(
+                it,
+                color = SosColors.RedText,
+                fontSize = 14.sp
+            )
+        }
+
+        if (success) {
+            Text(
+                "Nếu tài khoản tồn tại, yêu cầu khôi phục đã được tạo. Vui lòng kiểm tra email.",
+                color = SosColors.Green,
+                fontSize = 15.sp
+            )
+        }
+
+        PrimaryButton(
+            if (isLoading) "Đang gửi..." else "Gửi yêu cầu",
+            {
+                if (!isLoading) {
+                    error = null
+                    success = false
+
+                    if (!Patterns.EMAIL_ADDRESS
+                            .matcher(email.trim()).matches()
+                    ) {
+                        error = "Email không hợp lệ"
+                    } else {
+                        isLoading = true
+
+                        scope.launch {
+                            try {
+                                val response =
+                                    authApiService.forgotPassword(
+                                        ForgotPasswordRequestDto(
+                                            email = email.trim()
+                                        )
+                                    )
+
+                                if (response.isSuccessful) {
+                                    success = true
+                                } else {
+                                    error = "Không thể gửi yêu cầu"
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = "Không thể kết nối máy chủ"
+                            } finally {
+                                isLoading = false
+                            }
+                        }
+                    }
+                }
+            }
+        )
+
+        OutlineButton(
+            "Tôi đã có mã khôi phục",
+            {
+                if (!isLoading) {
+                    onGoResetPassword()
+                }
+            }
+        )
+
+        BottomLink(
+            "Quay lại ",
+            "Đăng nhập",
+            onGoLogin
+        )
+    }
+}
+
+@Composable
+fun ResetPasswordScreen(
+    authApiService: AuthApiService,
+    onGoLogin: () -> Unit,
+    onGoBack: () -> Unit
+) {
+    var token by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember {
+        mutableStateOf<String?>(null)
+    }
+    var isLoading by remember { mutableStateOf(false) }
+    var success by remember { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+
+    AuthScaffold(
+        subtitle = "Khôi phục tài khoản SOS Safe",
+        title = "Đặt lại mật khẩu"
+    ) {
+        if (success) {
+            Text(
+                "Đặt lại mật khẩu thành công!",
+                color = SosColors.Green,
+                fontSize = 18.sp
+            )
+
+            PrimaryButton("Quay lại đăng nhập", onGoLogin)
+        } else {
+            LabeledField(
+                "Mã khôi phục",
+                token,
+                { token = it },
+                "Nhập mã nhận được qua email",
+                password = true
+            )
+
+            LabeledField(
+                "Mật khẩu mới",
+                password,
+                { password = it },
+                "Tối thiểu 8 ký tự",
+                password = true
+            )
+
+            LabeledField(
+                "Xác nhận mật khẩu",
+                confirm,
+                { confirm = it },
+                "Nhập lại mật khẩu mới",
+                password = true
+            )
+
+            error?.let {
+                Text(
+                    it,
+                    color = SosColors.RedText,
+                    fontSize = 14.sp
+                )
+            }
+
+            PrimaryButton(
+                if (isLoading) "Đang xử lý..."
+                else "Đặt lại mật khẩu",
+                {
+                    if (!isLoading) {
+                        error = when {
+                            token.isBlank() ->
+                                "Vui lòng nhập mã khôi phục"
+
+                            password.length < 8 ->
+                                "Mật khẩu tối thiểu 8 ký tự"
+
+                            password != confirm ->
+                                "Mật khẩu không khớp"
+
+                            else -> null
+                        }
+
+                        if (error == null) {
+                            isLoading = true
+
+                            scope.launch {
+                                try {
+                                    val response =
+                                        authApiService.resetPassword(
+                                            ResetPasswordRequestDto(
+                                                token = token.trim(),
+                                                password = password
+                                            )
+                                        )
+
+                                    if (response.isSuccessful) {
+                                        success = true
+                                        token = ""
+                                        password = ""
+                                        confirm = ""
+                                    } else {
+                                        error = when (response.code()) {
+                                            400, 401 ->
+                                                "Mã không hợp lệ, đã hết hạn hoặc mật khẩu không hợp lệ"
+
+                                            else ->
+                                                "Đặt lại mật khẩu thất bại"
+                                        }
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    error =
+                                        "Không thể kết nối máy chủ"
+                                } finally {
+                                    isLoading = false
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+
+            OutlineButton(
+                "Quay lại",
+                {
+                    if (!isLoading) {
+                        onGoBack()
+                    }
+                }
+            )
+        }
     }
 }

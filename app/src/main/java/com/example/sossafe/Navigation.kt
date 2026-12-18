@@ -67,8 +67,16 @@ import com.example.sossafe.ui.screens.SentScreen
 import com.example.sossafe.ui.screens.SettingsScreen
 import com.example.sossafe.ui.screens.SosEventDetailScreen
 import com.example.sossafe.ui.theme.SosColors
+import com.example.sossafe.ui.viewmodel.ContactsViewModel
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.example.sossafe.data.remote.UpdateProfileRequestDto
+import com.example.sossafe.ui.screens.ForgotPasswordScreen
+import com.example.sossafe.ui.screens.ResetPasswordScreen
 
 object Routes {
+    const val RESET_PASSWORD = "reset_password"
+    const val FORGOT_PASSWORD = "forgot_password"
     const val LOGIN = "login"
     const val REGISTER = "register"
     const val PERMISSION = "permission"
@@ -119,11 +127,15 @@ private fun NavController.navigateTab(route: String) {
 
 @Composable
 fun SosSafeApp(
+    contactsViewModel: ContactsViewModel,
     initialReceiverEventId: String? = null,
     initialGestureTrigger: SosTriggerSource? = null,
 ) {
     val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
     val app = remember { AppState() }
+    val contacts by contactsViewModel.contacts.collectAsState()
+
     val activity = LocalContext.current as ComponentActivity
     val appContainer = rememberAppContainer()
     val locationCoordinator = appContainer.locationSharingCoordinator
@@ -150,7 +162,167 @@ fun SosSafeApp(
     var hasLoggedInSession by rememberSaveable { mutableStateOf(false) }
     var pendingDeepLinkEventId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val isAuthenticated = hasToken || hasLoggedInSession
+    var sessionChecked by remember {
+        mutableStateOf(false)
+    }
+
+    var sessionVerified by remember {
+        mutableStateOf(false)
+    }
+
+    val isAuthenticated = hasToken && sessionVerified
+    val contactOwnerId = if (isAuthenticated) {
+        app.userProfile?.id
+    } else {
+        null
+    }
+
+    LaunchedEffect(contactOwnerId) {
+        app.contacts.clear()
+        app.selectedRecipientIds.clear()
+
+        contactsViewModel.setUserId(contactOwnerId)
+
+        if (contactOwnerId != null) {
+            val token = appContainer.authTokenProvider
+                .getAccessToken()
+
+            if (!token.isNullOrBlank()) {
+                contactsViewModel.syncContacts(
+                    userId = contactOwnerId,
+                    accessToken = token,
+                    api = appContainer.contactApiService
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(contacts, contactOwnerId) {
+        app.contacts.clear()
+
+        if (contactOwnerId != null) {
+            app.contacts.addAll(
+                contactsViewModel.contacts.value
+            )
+        }
+
+        app.selectedRecipientIds.retainAll(
+            app.contacts.map { it.id }.toSet()
+        )
+    }
+
+    LaunchedEffect(hasToken, sessionChecked) {
+        if (sessionChecked && !hasToken) {
+            sessionVerified = false
+            contactsViewModel.setUserId(null)
+            app.contacts.clear()
+            app.selectedRecipientIds.clear()
+
+            app.userProfile = null
+            app.profileError = null
+            app.profileLoading = false
+            app.selectedRecipientIds.clear()
+
+            val currentRoute =
+                nav.currentDestination?.route
+
+            if (
+                currentRoute != null &&
+                currentRoute != Routes.LOGIN &&
+                currentRoute != Routes.REGISTER &&
+                currentRoute != Routes.FORGOT_PASSWORD &&
+                currentRoute != Routes.RESET_PASSWORD &&
+                sosState.phase == SosEventPhase.IDLE
+            ) {
+                nav.navigate(Routes.LOGIN) {
+                    popUpTo(nav.graph.id) {
+                        inclusive = true
+                    }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            val token = appContainer.authTokenProvider
+                .getAccessToken()
+
+            if (!token.isNullOrBlank()) {
+                val response = appContainer.authApiService
+                    .verifyToken("Bearer $token")
+
+                if (response.isSuccessful) {
+                    sessionVerified = true
+
+                    nav.navigate(Routes.HOME) {
+                        popUpTo(nav.graph.id) {
+                            inclusive = true
+                        }
+                        launchSingleTop = true
+                    }
+                } else if (
+                    response.code() == 401 ||
+                    response.code() == 403
+                ) {
+                    appContainer.authTokenProvider.clearTokens()
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            sessionVerified = false
+        } finally {
+            sessionChecked = true
+        }
+    }
+
+
+    LaunchedEffect(hasToken) {
+        app.userProfile = null
+        app.profileError = null
+        app.profileLoading = false
+
+        if (hasToken) {
+            app.profileLoading = true
+
+            try {
+                val token = appContainer.authTokenProvider
+                    .getAccessToken()
+
+                if (!token.isNullOrBlank()) {
+                    val response = appContainer.authApiService
+                        .getProfile("Bearer $token")
+
+                    if (response.isSuccessful &&
+                        response.body() != null
+                    ) {
+                        app.userProfile = response.body()
+                    } else if (response.code() == 401) {
+                        appContainer.authTokenProvider.clearTokens()
+
+                        nav.navigate(Routes.LOGIN) {
+                            popUpTo(nav.graph.id) {
+                                inclusive = true
+                            }
+                            launchSingleTop = true
+                        }
+                    } else {
+                        app.profileError =
+                            "Không thể tải hồ sơ cá nhân"
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                app.profileError =
+                    "Không thể kết nối máy chủ"
+            } finally {
+                app.profileLoading = false
+            }
+        }
+    }
 
     LaunchedEffect(protectionSettings.countdownSeconds) {
         app.countdownSeconds = protectionSettings.countdownSeconds
@@ -253,29 +425,89 @@ fun SosSafeApp(
         ) {
             NavHost(navController = nav, startDestination = Routes.LOGIN) {
 
+
                 composable(Routes.LOGIN) {
+                    if (!sessionChecked) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            androidx.compose.material3.CircularProgressIndicator()
+                        }
+
+                        return@composable
+                    }
                     LoginScreen(
+                        onGoForgotPassword = {
+                            nav.navigate(Routes.FORGOT_PASSWORD)
+                        },
+                        authApiService = appContainer.authApiService,
+                        authTokenProvider = appContainer.authTokenProvider,
+
                         onLogin = {
-                            hasLoggedInSession = true
+                            sessionVerified = true
                             val targetEventId = pendingDeepLinkEventId
                             pendingDeepLinkEventId = null
-                            nav.navigate(Routes.HOME) { popUpTo(Routes.LOGIN) { inclusive = true } }
+
+                            nav.navigate(Routes.HOME) {
+                                popUpTo(Routes.LOGIN) {
+                                    inclusive = true
+                                }
+                            }
+
                             if (!targetEventId.isNullOrBlank()) {
-                                nav.navigate(Routes.receiverRoute(targetEventId)) {
+                                nav.navigate(
+                                    Routes.receiverRoute(targetEventId)
+                                ) {
                                     launchSingleTop = true
                                 }
                             }
                         },
-                        onGoRegister = { nav.navigate(Routes.REGISTER) },
+
+                        onGoRegister = {
+                            nav.navigate(Routes.REGISTER)
+                        },
                     )
                 }
+
+                composable(Routes.FORGOT_PASSWORD) {
+                    ForgotPasswordScreen(
+                        authApiService = appContainer.authApiService,
+                        onGoLogin = {
+                            nav.popBackStack()
+                        },
+                        onGoResetPassword = {
+                            nav.navigate(Routes.RESET_PASSWORD)
+                        },
+                    )
+                }
+
+                composable(Routes.RESET_PASSWORD) {
+                    ResetPasswordScreen(
+                        authApiService = appContainer.authApiService,
+                        onGoLogin = {
+                            nav.navigate(Routes.LOGIN) {
+                                popUpTo(nav.graph.id) {
+                                    inclusive = true
+                                }
+                                launchSingleTop = true
+                            }
+                        },
+                        onGoBack = {
+                            nav.popBackStack()
+                        }
+                    )
+                }
+
                 composable(Routes.REGISTER) {
                     RegisterScreen(
+                        authApiService = appContainer.authApiService,
                         onRegistered = {
-                            hasLoggedInSession = true
-                            nav.navigate(Routes.PERMISSION)
+                            nav.popBackStack(Routes.LOGIN, false)
                         },
-                        onGoLogin = { nav.popBackStack() },
+                        onGoLogin = {
+                            nav.popBackStack()
+                        },
                     )
                 }
                 composable(Routes.PERMISSION) {
@@ -294,18 +526,27 @@ fun SosSafeApp(
                     )
                 }
 
+
                 composable(Routes.HOME) {
                     HomeScreen(
                         app = app,
+                        contacts = contacts,
                         onSosActivated = {
                             app.selectedType = null
                             nav.navigate(Routes.EMERGENCY_TYPE)
                         },
-                        onOpenHistory = { nav.navigate(Routes.HISTORY) },
-                        onSeeAllContacts = { nav.navigateTab(Routes.CONTACTS) },
-                        onAddContact = { nav.navigate(Routes.ADD_CONTACT) },
+                        onOpenHistory = {
+                            nav.navigate(Routes.HISTORY)
+                        },
+                        onSeeAllContacts = {
+                            nav.navigateTab(Routes.CONTACTS)
+                        },
+                        onAddContact = {
+                            nav.navigate(Routes.ADD_CONTACT)
+                        },
                     )
                 }
+
                 composable(Routes.GESTURES) {
                     GesturesScreen(
                         app = app,
@@ -352,7 +593,74 @@ fun SosSafeApp(
                     )
                 }
                 composable(Routes.CONTACTS) {
-                    ContactsScreen(app = app, onAdd = { nav.navigate(Routes.ADD_CONTACT) })
+
+                    ContactsScreen(
+
+                        app = app,
+
+                        onAdd = {
+                            nav.navigate(Routes.ADD_CONTACT)
+                        },
+
+                        onUpdate = update@{ contact ->
+
+                            val userId = contactOwnerId
+                                ?: return@update "Chưa xác định tài khoản"
+
+                            val token = appContainer.authTokenProvider
+                                .getAccessToken()
+
+                            if (token.isNullOrBlank()) {
+                                return@update "Vui lòng đăng nhập lại"
+                            }
+
+                            contactsViewModel.updateContact(
+                                contact = contact,
+                                userId = userId,
+                                accessToken = token,
+                                api = appContainer.contactApiService
+                            )
+                        },
+
+                        onDelete = delete@{ contactId ->
+
+                            val userId = contactOwnerId
+                                ?: return@delete "Chưa xác định tài khoản"
+
+                            val token = appContainer.authTokenProvider
+                                .getAccessToken()
+
+                            if (token.isNullOrBlank()) {
+                                return@delete "Vui lòng đăng nhập lại"
+                            }
+
+                            contactsViewModel.deleteContact(
+                                id = contactId,
+                                userId = userId,
+                                accessToken = token,
+                                api = appContainer.contactApiService
+                            )
+                        },
+                        onMakeDefault = priority@{ contactId ->
+
+                            val userId = contactOwnerId
+                                ?: return@priority "Chưa xác định tài khoản"
+
+                            val token = appContainer.authTokenProvider
+                                .getAccessToken()
+
+                            if (token.isNullOrBlank()) {
+                                return@priority "Vui lòng đăng nhập lại"
+                            }
+
+                            contactsViewModel.makeDefault(
+                                id = contactId,
+                                userId = userId,
+                                accessToken = token,
+                                api = appContainer.contactApiService
+                            )
+                        }
+                    )
                 }
                 composable(Routes.SETTINGS) {
                     val hasAudioPerm = appContainer.permissionGate.hasRecordAudioPermission()
@@ -365,6 +673,97 @@ fun SosSafeApp(
                         emergencyContactCount = app.contacts.size,
                     )
                     SettingsScreen(
+                        onUpdateProfile = { fullName, phone ->
+                            try {
+                                val token = appContainer.authTokenProvider
+                                    .getAccessToken()
+
+                                if (token.isNullOrBlank()) {
+                                    "Phiên đăng nhập không hợp lệ"
+                                } else {
+                                    val response = appContainer.authApiService
+                                        .updateProfile(
+                                            authorization = "Bearer $token",
+                                            body = UpdateProfileRequestDto(
+                                                fullName = fullName,
+                                                phone = phone
+                                            )
+                                        )
+
+                                    if (response.isSuccessful) {
+                                        val profileResponse =
+                                            appContainer.authApiService
+                                                .getProfile("Bearer $token")
+
+                                        val updatedProfile = profileResponse.body()
+
+                                        if (
+                                            profileResponse.isSuccessful &&
+                                            updatedProfile != null
+                                        ) {
+                                            app.userProfile = updatedProfile
+                                            null
+                                        } else {
+                                            "Đã lưu nhưng chưa tải lại được hồ sơ"
+                                        }
+                                    } else if (response.code() == 401) {
+                                        "Phiên đăng nhập đã hết hạn"
+                                    } else {
+                                        "Cập nhật thất bại (${response.code()})"
+                                    }
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                "Không thể kết nối máy chủ"
+                            }
+                        },
+                        onLogout = {
+                            scope.launch {
+                                contactsViewModel.setUserId(null)
+                                app.contacts.clear()
+                                app.selectedRecipientIds.clear()
+                                locationCoordinator.stopLiveSharing()
+                                locationCoordinator.revokeConsent()
+
+                                try {
+                                    val token = appContainer.authTokenProvider
+                                        .getAccessToken()
+
+                                    if (!token.isNullOrBlank()) {
+                                        appContainer.authApiService.logout(
+                                            "Bearer $token"
+                                        )
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    // Vẫn cho phép đăng xuất cục bộ
+                                    // khi không kết nối được Backend
+                                }
+
+                                sessionVerified = false
+
+                                appContainer.authTokenProvider.clearTokens()
+
+                                app.userProfile = null
+                                app.profileError = null
+                                app.profileLoading = false
+                                app.selectedRecipientIds.clear()
+
+                                pendingDeepLinkEventId = null
+
+                                nav.navigate(Routes.LOGIN) {
+                                    popUpTo(nav.graph.id) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
+                        profile = app.userProfile,
+                        profileLoading = app.profileLoading,
+                        profileError = app.profileError,
                         protectionSettings = protectionSettings,
                         pinState = pinConfigState,
                         scoreBreakdown = scoreBreakdown,
@@ -410,9 +809,38 @@ fun SosSafeApp(
                         },
                     )
                 }
+
                 composable(Routes.ADD_CONTACT) {
-                    AddContactScreen(app = app, onClose = { nav.popBackStack() })
+
+                    AddContactScreen(
+
+                        onSave = save@{ contact, makeDefault ->
+
+                            val userId = contactOwnerId
+                                ?: return@save "Chưa xác định tài khoản"
+
+                            val token = appContainer.authTokenProvider
+                                .getAccessToken()
+
+                            if (token.isNullOrBlank()) {
+                                return@save "Vui lòng đăng nhập lại"
+                            }
+
+                            contactsViewModel.addContact(
+                                contact = contact,
+                                makeDefault = makeDefault,
+                                userId = userId,
+                                accessToken = token,
+                                api = appContainer.contactApiService
+                            )
+                        },
+
+                        onClose = {
+                            nav.popBackStack()
+                        }
+                    )
                 }
+
 
                 composable(Routes.EMERGENCY_TYPE) {
                     EmergencyTypeScreen(

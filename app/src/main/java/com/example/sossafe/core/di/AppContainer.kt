@@ -7,7 +7,7 @@ import com.example.sossafe.audio.AudioEvidenceEncryptor
 import com.example.sossafe.audio.SharedPrefsAudioEvidenceIndexStore
 import com.example.sossafe.core.contract.AndroidPermissionGate
 import com.example.sossafe.core.contract.AuthTokenProvider
-import com.example.sossafe.core.contract.InMemoryAuthTokenProvider
+import com.example.sossafe.core.contract.SecureAuthTokenProvider
 import com.example.sossafe.core.contract.InMemorySosOutbox
 import com.example.sossafe.core.contract.PermissionGate
 import com.example.sossafe.core.contract.SosOutbox
@@ -35,6 +35,7 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
+import com.example.sossafe.data.remote.ContactApiService
 
 /**
  * Container DI thủ công cho toàn ứng dụng (thay thế Hilt/Koin để giữ build gọn nhẹ trên AGP 9.3).
@@ -51,6 +52,7 @@ interface AppContainer {
     val okHttpClient: OkHttpClient
     val retrofit: Retrofit
     val authApiService: AuthApiService
+    val contactApiService: ContactApiService
     val sosApiService: SosApiService
     val sosRepository: SosRepository
     val sosOutbox: SosOutbox
@@ -73,7 +75,8 @@ class DefaultAppContainer(
     context: Context,
     override val apiBaseUrl: String = BuildConfig.API_BASE_URL,
     override val sosOutbox: SosOutbox = InMemorySosOutbox(),
-    override val authTokenProvider: AuthTokenProvider = InMemoryAuthTokenProvider(),
+    override val authTokenProvider: AuthTokenProvider =
+        SecureAuthTokenProvider(context),
     permissionGateOverride: PermissionGate? = null,
 ) : AppContainer {
 
@@ -108,7 +111,6 @@ class DefaultAppContainer(
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
-            .applyDebugLogging()
             .build()
     }
 
@@ -139,6 +141,8 @@ class DefaultAppContainer(
             .addConverterFactory(json.asConverterFactory("application/json; charset=UTF-8".toMediaType()))
             .build()
     }
+    override val contactApiService: ContactApiService =
+        retrofit.create(ContactApiService::class.java)
 
     override val sosApiService: SosApiService by lazy {
         retrofit.create(SosApiService::class.java)

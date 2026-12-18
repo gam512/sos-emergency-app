@@ -146,6 +146,47 @@ fun main() {
                     get { call.respond(sql { it.rows("SELECT * FROM emergency_contacts WHERE user_id=? ORDER BY priority,id",call.uid()) }) }
                     post { val b=call.body(); call.created(sql { it.insert("INSERT INTO emergency_contacts(user_id,full_name,phone,email,relationship,priority) VALUES(?,?,?,?,?,?)",call.uid(),b.req("fullName"),b.req("phone"),b.str("email"),b.str("relationship"),b.str("priority")?.toIntOrNull() ?: 1) }) }
                     put("/{id}") { val b=call.body(); sql { c -> c.own("emergency_contacts",call.id(),call.uid()); c.exec("UPDATE emergency_contacts SET full_name=COALESCE(?,full_name),phone=COALESCE(?,phone),email=COALESCE(?,email),relationship=COALESCE(?,relationship),priority=COALESCE(?,priority) WHERE id=? AND user_id=?",b.str("fullName"),b.str("phone"),b.str("email"),b.str("relationship"),b.str("priority")?.toIntOrNull(),call.id(),call.uid()) }; call.ok() }
+                    put("/{id}/priority") {
+
+                        val uid = call.uid()
+                        val id = call.id()
+
+                        tx { c ->
+
+                            c.own("emergency_contacts", id, uid)
+
+                            val contacts = c.rows(
+                                """
+            SELECT id
+            FROM emergency_contacts
+            WHERE user_id = ?
+            ORDER BY priority, id
+            FOR UPDATE
+            """.trimIndent(),
+                                uid
+                            )
+
+                            val orderedIds = listOf(id) +
+                                    contacts.map { it.num("id") }
+                                        .filter { it != id }
+
+                            orderedIds.forEachIndexed { index, contactId ->
+
+                                c.exec(
+                                    """
+                UPDATE emergency_contacts
+                SET priority = ?
+                WHERE id = ? AND user_id = ?
+                """.trimIndent(),
+                                    index + 1,
+                                    contactId,
+                                    uid
+                                )
+                            }
+                        }
+
+                        call.ok()
+                    }
                     put("/{id}/link") {
                         val uid=call.uid(); val id=call.id(); val e=email(call.body().req("email"))
                         tx { c ->

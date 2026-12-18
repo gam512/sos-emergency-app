@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.UUID
+import com.example.sossafe.data.remote.UserProfileDto
 
 /**
  * Liên hệ khẩn cấp.
@@ -117,6 +118,9 @@ object MockData {
 
 /** State dùng chung giữa các màn hình. Khi làm thật sẽ chuyển dần logic sang ViewModel. */
 class AppState {
+    var userProfile by mutableStateOf<UserProfileDto?>(null)
+    var profileLoading by mutableStateOf(false)
+    var profileError by mutableStateOf<String?>(null)
     var testMode by mutableStateOf(BuildConfig.TEST_MODE_DEFAULT)
     var countdownSeconds by mutableIntStateOf(5)
     var selectedType by mutableStateOf<EmergencyType?>(null)
