@@ -3,16 +3,21 @@ package com.example.sossafe.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.sossafe.Contact
+import java.util.UUID
 
-/** Một dòng trong bảng "contacts" của Room (lưu trên máy). */
 @Entity(tableName = "contacts")
 data class ContactEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
     val name: String,
     val phone: String,
     val email: String = "",
     val relation: String = "",
     val priority: Int,
+
+    val userId: Long? = null,
+    val serverId: Long? = null,
+    val linkedUserId: Long? = null,
 )
 
 fun ContactEntity.toModel() = Contact(
@@ -24,11 +29,18 @@ fun ContactEntity.toModel() = Contact(
     id = id,
 )
 
-fun Contact.toEntity() = ContactEntity(
+fun Contact.toEntity(
+    userId: Long? = null,
+    serverId: Long? = null,
+    linkedUserId: Long? = null,
+) = ContactEntity(
     id = id,
     name = name,
     phone = phone,
     email = email,
     relation = relation,
     priority = priority,
+    userId = userId,
+    serverId = serverId,
+    linkedUserId = linkedUserId,
 )

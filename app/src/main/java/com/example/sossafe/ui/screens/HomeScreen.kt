@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.sossafe.AppState
 import com.example.sossafe.Contact
-import com.example.sossafe.MockData
 import com.example.sossafe.ui.components.AddAvatar
 import com.example.sossafe.ui.components.Avatar
 import com.example.sossafe.ui.components.GradientScreen
@@ -68,6 +67,12 @@ fun HomeScreen(
     onSeeAllContacts: () -> Unit,
     onAddContact: () -> Unit,
 ) {
+    val userName = app.userProfile?.fullName
+        ?.takeIf { it.isNotBlank() }
+        ?: "Người dùng"
+
+    val avatarLetter = userName.firstOrNull()
+        ?.uppercaseChar()?.toString() ?: "?"
     GradientScreen(scrollable = false) {
         VSpace(16)
 
@@ -82,7 +87,7 @@ fun HomeScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    MockData.USER_NAME.first().toString(),
+                    avatarLetter,
                     color = SosColors.Navy,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 22.sp,
@@ -92,7 +97,9 @@ fun HomeScreen(
                 Text(
                     buildAnnotatedString {
                         append("Chào ")
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(MockData.USER_NAME) }
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                            append(userName)
+                        }
                     },
                     color = SosColors.Ink,
                     fontSize = 26.sp,

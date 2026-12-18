@@ -51,13 +51,18 @@ import com.example.sossafe.ui.components.VSpace
 import com.example.sossafe.ui.components.openMap
 import com.example.sossafe.ui.theme.SosBrushes
 import com.example.sossafe.ui.theme.SosColors
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 // =====================================================================
 // LỊCH SỬ SOS
 // =====================================================================
 
 @Composable
-fun HistoryScreen() {
+fun HistoryScreen(
+    onOpenDetail: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     var filter by remember { mutableIntStateOf(0) } // 0 = tất cả, 1 = đã gửi, 2 = đã nhận
 
@@ -87,7 +92,11 @@ fun HistoryScreen() {
 
         VSpace(16)
         shown.forEach { record ->
-            HistoryCard(record, onRoute = { context.openMap(record.address) })
+            HistoryCard(
+                record = record,
+                onRoute = { context.openMap(record.address) },
+                onDetail = { onOpenDetail(record.id) },
+            )
             VSpace(16)
         }
     }
@@ -111,7 +120,11 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HistoryCard(record: SosRecord, onRoute: () -> Unit) {
+private fun HistoryCard(
+    record: SosRecord,
+    onRoute: () -> Unit,
+    onDetail: () -> Unit,
+) {
     val done = record.received == record.total
     val statusColor = if (done) SosColors.Green else SosColors.Orange
     val statusBg = if (done) SosColors.GreenSoft else SosColors.OrangeSoft
@@ -161,8 +174,7 @@ private fun HistoryCard(record: SosRecord, onRoute: () -> Unit) {
                 textColor = SosColors.Navy,
                 height = 48.dp,
             )
-            // TODO: mở màn hình chi tiết sự kiện SOS (GET /sos/:id)
-            OutlineButton("Xem chi tiết", onClick = {}, modifier = Modifier.weight(1f), height = 48.dp)
+            OutlineButton("Xem chi tiết", onClick = onDetail, modifier = Modifier.weight(1f), height = 48.dp)
         }
     }
 }
@@ -172,13 +184,25 @@ private fun HistoryCard(record: SosRecord, onRoute: () -> Unit) {
 // =====================================================================
 
 @Composable
-fun AddContactScreen(onSave: (Contact, Boolean) -> Unit, onClose: () -> Unit) {
+fun AddContactScreen(
+    onSave: suspend (Contact, Boolean) -> String?,
+    onClose: () -> Unit
+) {
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var relation by remember { mutableStateOf("") }
     var isDefault by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    var isSaving by remember {
+        mutableStateOf(false)
+    }
+
+    var savedWithWarning by remember {
+        mutableStateOf(false)
+    }
 
     Column(
         Modifier
@@ -220,24 +244,62 @@ fun AddContactScreen(onSave: (Contact, Boolean) -> Unit, onClose: () -> Unit) {
             }
 
             VSpace(8)
-            PrimaryButton("Lưu liên hệ", {
-                if (name.isBlank() || phone.isBlank()) {
-                    error = "Vui lòng nhập họ tên và số điện thoại"
-                } else {
-                    // TODO: gọi thêm API POST /contacts (Repository sẽ lo việc đồng bộ)
-                    onSave(
-                        Contact(
-                            name = name.trim(),
-                            phone = phone.trim(),
-                            priority = 0, // thứ tự ưu tiên thật do Room tính khi lưu
-                            email = email.trim(),
-                            relation = relation.trim(),
-                        ),
-                        isDefault,
-                    )
-                    onClose()
+            PrimaryButton(
+                text = when {
+                    isSaving -> "Đang lưu..."
+                    savedWithWarning -> "Đóng"
+                    else -> "Lưu liên hệ"
+                },
+                onClick = saveClick@{
+
+                    if (isSaving) return@saveClick
+
+                    if (savedWithWarning) {
+                        onClose()
+                        return@saveClick
+                    }
+
+                    if (name.isBlank() || phone.isBlank()) {
+                        error = "Vui lòng nhập tên và số điện thoại"
+                        return@saveClick
+                    }
+
+                    error = null
+                    isSaving = true
+
+                    scope.launch {
+                        try {
+
+                            val result = onSave(
+                                Contact(
+                                    name = name.trim(),
+                                    phone = phone.trim(),
+                                    priority = 0,
+                                    email = email.trim(),
+                                    relation = relation.trim()
+                                ),
+                                isDefault
+                            )
+
+                            if (result == null) {
+                                onClose()
+                            } else {
+                                error = result
+
+                                savedWithWarning = result ==
+                                        "Đã lưu trên thiết bị nhưng chưa đồng bộ máy chủ"
+                            }
+
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            error = "Không thể hoàn tất lưu liên hệ"
+                        } finally {
+                            isSaving = false
+                        }
+                    }
                 }
-            })
+            )
             OutlineButton("Bỏ qua", onClose)
         }
     }
